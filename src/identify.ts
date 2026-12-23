@@ -22,7 +22,7 @@ export type Own = Record<string, number> | null;
 function weigh(data: Data, guesses: Guess[], own: Own): Guess[] {
   if (!own) return guesses;
   const mine = new Map<string, number>();
-  for (const [p, c] of Object.entries(own)) mine.set(data.canon(p), (mine.get(data.canon(p)) ?? 0) + c);
+  for (const [n, c] of Object.entries(own)) { const p = data.canon(data.partFromBrickLink(n)); mine.set(p, (mine.get(p) ?? 0) + c); }
   const w = Math.max(...mine.values()) / 2, listed = new Set(guesses.map(g => data.canon(g.part)));
   return [...guesses.map(g => { const c = mine.get(data.canon(g.part)); return c === undefined ? g : { ...g, score: (1 - w) * g.score + w * c }; }),
     ...[...mine].filter(([p, c]) => c > 0.1 && !listed.has(p)).map(([part, c]): Guess => ({ part, name: data.partName(part), score: w * c }))].sort((a, b) => b.score - a.score).slice(0, 5);
@@ -31,14 +31,15 @@ function weigh(data: Data, guesses: Guess[], own: Own): Guess[] {
 /** Turns Brickognize's answer (BrickLink numbers) into ours (Rebrickable numbers), checked against our own recogniser. */
 export function interpret(data: Data, answer: any, own: Own = null): Result {
   const items: any[] = Array.isArray(answer?.items) ? answer.items.filter((i: any) => typeof i?.id === 'string' && typeof i.score === 'number') : [];
-  const guesses = weigh(data, items.sort((a, b) => b.score - a.score).slice(0, 5).map((i): Guess => ({
+  const seen = new Set<string>(); // several prints of one piece are one guess
+  const guesses = weigh(data, items.sort((a, b) => b.score - a.score).map((i): Guess => ({
     part: data.partFromBrickLink(i.id), name: String(i.name ?? '').slice(0, 200), score: i.score,
     ...typeof i.img_url === 'string' && i.img_url.startsWith('https://') && { img: i.img_url },
-  })), own);
+  })).filter(g => !seen.has(data.canon(g.part)) && seen.add(data.canon(g.part))).slice(0, 5), own);
   const top = guesses[0];
   if (!top || top.score < NOT_LEGO) return { part: '', color: -1, confidence: top?.score ?? 0, guesses, status: 'not-lego' };
   const { color, unsure } = pickColor(data, top.part, Array.isArray(answer.colors) ? answer.colors : []);
-  const rival = guesses.find(g => data.canon(g.part) !== data.canon(top.part)); // another print of the same part is no rival
+  const rival = guesses[1];
   if (rival && top.score - rival.score < TOO_CLOSE) return { part: top.part, color, confidence: Math.min(top.score, 0.999), guesses, status: 'review' };
   return { part: top.part, color, confidence: Math.min(top.score, 0.999), /* 1 means the owner checked it */ guesses, status: top.score < SURE || unsure ? 'review' : 'ok' };
 }

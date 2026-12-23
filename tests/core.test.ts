@@ -27,6 +27,14 @@ test('prints become plain, excluded parts go, loops end', () => {
   assert.ok(d.canon('a'));
 });
 
+test('BrickLink numbers for prints, fitted pieces and other spellings find the plain piece', () => {
+  const r = raw(); r.parts.push(['60592', 'Window', []], ['2476a', 'Plate Special', []], ['3245c', 'Brick', []], ['973c03', 'Known as it is', []]);
+  const d = new Data(r);
+  for (const [said, ours] of [['3001pb0937', '3001'], ['3001pb12L', '3001'], ['3001old2', '3001'], ['60592c05', '60592'], ['2476', '2476a'], ['3245cpb042', '3245c'], ['973c03', '973c03'], ['bl9', '3002'], ['x1299', 'x1299'], ['99999', '99999']]) assert.equal(d.partFromBrickLink(said), ours);
+  const both = interpret(d, { items: [{ id: '2476', name: '', score: .9 }], colors: [{ id: '5', score: .9 }] }, { 2476: .95 });
+  assert.equal(both.part, '2476a'); assert.ok(both.confidence >= .9); // ours spells it that way too
+});
+
 test('choosing pieces: colour first, fullest section, never twice', () => {
   const c = (id: string, section: string, color: number) => ({ id, section, part: 0, color });
   const pieces = [c('1', 'A', 4), c('2', 'B', 4), c('3', 'B', 4), c('4', 'A', 1)];
