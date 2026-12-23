@@ -237,6 +237,8 @@ can't be seen by any scanner.
 
   Both sets of photos come from the same collection, so expect lower scores on other floors. On invented crowded floors it found only
   60%, so spread pieces out. The Colab notebook trains longer on more photos. The score cut-off was not tuned on the test photos.
+- **Second trained detector** (now in the app): trained longer on 2,260 photos of 1 to 7 bricks, with tiles voting. On `test-photos/`: plain
+  98% found and 1 extra, paper 99% and 1, carpet or fabric 98% and 4. The target is met on every background.
 - **Each chosen photo becomes its own section.** Photos that overlap would count pieces twice.
 - **One view per piece** is sent to Brickognize, though it accepts several.
 - **Some pieces are sent to Brickognize twice**, the second time turned, when the first name is under 90% or doubtful. See `ACCURACY.md`.

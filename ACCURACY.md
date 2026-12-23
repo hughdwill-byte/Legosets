@@ -16,8 +16,11 @@ The scanner can get close, and a person's glance catches most of what is left. S
 |---|---|---|
 | First trained finder | 10 | 37 |
 | Same finder, with voting | 26 | 1 |
+| **Trained longer on three times the photos, with voting (in the app)** | **7** | **6** |
 
-On 240 bricks from photos kept out of training, with wooden floors, wrappers, keys and other clutter, voting cut false extras from 345 to 59.
+On 240 bricks from photos kept out of training, with wooden floors, wrappers, keys and other clutter, voting cut false extras from 345
+to about 60. The longer training then cut missed bricks from 29 to 6 and extras to 34. All these photos come from one university collection, so expect
+lower scores on other floors.
 
 ## Fixes
 
@@ -29,7 +32,7 @@ On 240 bricks from photos kept out of training, with wooden floors, wrappers, ke
 | Two parts scored almost the same and one was accepted | If the best two are within 10 points, it goes to Review | Done, gain not measured |
 | The same wrong name could be accepted again and again | Once the owner corrects a name, that name always goes to Review | Done |
 | Only one opinion on each name | Our own part recogniser checks Brickognize, see below | Done, combined gain not measured |
-| Trained on few photos, with soft shadows only | Three times as many photos, with clutter and harder shadows | Training |
+| Trained on few photos, with soft shadows only | Three times as many photos, with clutter and harder shadows | Done |
 | Naming accuracy unknown | Review now shows a running score of right part names, colours not included. It means something from about 50 checked pieces | Needs the owner |
 | The owner's floor was never seen in training | Add photos of the empty floor to a `my-floors` folder in the Colab notebook | Needs the owner |
 | Training here has no graphics card | Run `training/train.ipynb` on a free Colab GPU | Needs the owner |
