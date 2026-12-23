@@ -10,16 +10,17 @@ The brick pictures are by Boiński et al., Gdańsk University of Technology, CC 
 Never add photos from test-photos/. The score printed at the end is on photos kept out of training.
 With "all", the final version learns from those too, so its score means nothing.
 """
-import collections, glob, json, math, os, random, re, sys, time, zipfile
+import collections, functools, glob, json, math, os, random, re, sys, time, zipfile
 from concurrent.futures import ProcessPoolExecutor
 import xml.etree.ElementTree as ET
 import cv2, numpy as np, torch, torchvision
 
 ZIP, MINUTES, FLOORS, TAGGED, CONVEYOR, ALL = sys.argv[1:7] + ["", "90", "", "", "", ""][len(sys.argv) - 1:]
 MINUTES = float(MINUTES)
-SIDE, KEEP, RENDERS = 192, 224, 120    # picture side for the model; stored side; computer-made pictures per part, for the rarer colours and angles
+SIDE, KEEP, RENDERS, CONVEYORS = 192, 224, 80, 120     # picture side for the model; stored side; computer-made pictures per part from each collection
 cv2.setNumThreads(0)
 
+archive = functools.cache(zipfile.ZipFile)   # opened once per process: the list inside is long
 def bricks(z, name):
     """Cuts every brick out of a tagged photo, with a little margin."""
     img = cv2.imdecode(np.frombuffer(z.read(name), np.uint8), cv2.IMREAD_COLOR); part = name.split("/")[-2]
@@ -30,21 +31,38 @@ def bricks(z, name):
 def prepare(names):
     """Shrinks each picture and works out which pixels are brick, so the background can be swapped."""
     out = []
-    with zipfile.ZipFile(TAGGED if names[0].startswith("PART_") else ZIP) as z:
-        for n, img in (x for n in names for x in (bricks(z, n) if n.startswith("PART_") else
-                       [(n, cv2.imread(f"{CONVEYOR}/{n[9:]}") if n.startswith("conveyor/") else cv2.imdecode(np.frombuffer(z.read(n), np.uint8), cv2.IMREAD_COLOR))])):
-            if img is None or not img.size: continue
-            k = KEEP / max(img.shape[:2]); img = cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_AREA if k < 1 else cv2.INTER_LINEAR)
-            h, w = img.shape[:2]; mask = None
-            if min(h, w) > 24:
-                s = .5; small = cv2.resize(img, None, fx=s, fy=s); m = np.zeros(small.shape[:2], np.uint8); e = 2
-                try:
-                    cv2.grabCut(small, m, (e, e, small.shape[1] - 2 * e, small.shape[0] - 2 * e), np.zeros((1, 65)), np.zeros((1, 65)), 2, cv2.GC_INIT_WITH_RECT)
-                    m = (m & 1).astype(np.uint8) * 255; share = m.mean() / 255; ys, xs = np.nonzero(m)
-                    if .25 < share < .97 and len(xs) and np.ptp(xs) > .75 * m.shape[1] and np.ptp(ys) > .75 * m.shape[0]: mask = cv2.imencode(".png", m)[1]
-                except cv2.error: pass
-            out.append((n, cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 92])[1], mask))
+    z = archive(TAGGED if names[0].startswith("PART_") else ZIP)
+    for n, img in (x for n in names for x in (bricks(z, n) if n.startswith("PART_") else
+                   [(n, cv2.imread(f"{CONVEYOR}/{n[9:]}") if n.startswith("conveyor/") else cv2.imdecode(np.frombuffer(z.read(n), np.uint8), cv2.IMREAD_COLOR))])):
+        if img is None or not img.size: continue
+        k = KEEP / max(img.shape[:2]); img = cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_AREA if k < 1 else cv2.INTER_LINEAR)
+        h, w = img.shape[:2]; mask = None
+        if min(h, w) > 24:
+            s = .5 if n.startswith(("photos/", "tagged/")) else .36; small = cv2.resize(img, None, fx=s, fy=s); m = np.zeros(small.shape[:2], np.uint8); e = 2
+            try:
+                cv2.grabCut(small, m, (e, e, small.shape[1] - 2 * e, small.shape[0] - 2 * e), np.zeros((1, 65)), np.zeros((1, 65)), 1, cv2.GC_INIT_WITH_RECT)
+                m = (m & 1).astype(np.uint8) * 255; share = m.mean() / 255; ys, xs = np.nonzero(m)
+                if .25 < share < .97 and len(xs) and np.ptp(xs) > .75 * m.shape[1] and np.ptp(ys) > .75 * m.shape[0]: mask = cv2.imencode(".png", m)[1]
+            except cv2.error: pass
+        out.append((n, cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 92])[1], mask))
     return out
+
+class Store:
+    """Shrunk pictures on disk, added to as they are made: a crash loses nothing, and memory stays free."""
+    def __init__(self, name):
+        self.name, self.at = name, {}; open(name + ".bin", "ab").close(); open(name + ".txt", "a").close()
+        for l in open(name + ".txt"): n, *v = l.rstrip("\n").split("\t"); self.at[n] = [int(x) for x in v]
+        self.ready()
+    def ready(self): self.bin = np.memmap(self.name + ".bin", np.uint8, "r") if self.at else None
+    def add(self, batch):
+        with open(self.name + ".bin", "ab") as b, open(self.name + ".txt", "a") as t:
+            for n, jpg, mask in batch:
+                mask = np.zeros(0, np.uint8) if mask is None else mask.ravel(); v = [b.tell(), jpg.size, mask.size]; b.write(jpg.tobytes()); b.write(mask.tobytes()); self.at[n] = v
+            b.flush(); t.write("".join("\t".join(map(str, (n, *self.at[n]))) + "\n" for n, *_ in batch))
+    def __contains__(self, n): return n in self.at
+    def __iter__(self): return iter(self.at)
+    def __len__(self): return len(self.at)
+    def __getitem__(self, n): a, j, m = self.at[n]; d = np.array(self.bin[a:a + j + m]); return d[:j], d[j:] if m else None
 
 taken = lambda n: int(re.findall(r"\d{13}", n)[-1])
 def split(photos):
@@ -90,10 +108,10 @@ def view(r, jpg, mask, floors, train):
 
 tensor = lambda im: torch.from_numpy(im[..., ::-1].transpose(2, 0, 1).copy())
 class Pictures(torch.utils.data.Dataset):
-    def __init__(self, items, floors, train): self.items, self.floors, self.train = items, floors, train
-    def __len__(self): return len(self.items)
+    def __init__(self, names, item, floors): self.names, self.item, self.floors = names, item, floors
+    def __len__(self): return len(self.names)
     def __getitem__(self, i):
-        jpg, mask, label = self.items[i]; return tensor(view(np.random.default_rng(random.getrandbits(48)), jpg, mask, self.floors, self.train)), label
+        jpg, mask, label = self.item(self.names[i]); return tensor(view(np.random.default_rng(random.getrandbits(48)), jpg, mask, self.floors, True)), label
 
 class ForBrowser(torch.nn.Module):
     """Square RGB picture, 0 to 1, in; how likely each part is out."""
@@ -103,22 +121,23 @@ class ForBrowser(torch.nn.Module):
     def forward(self, x): return torch.softmax(self.m((x - self.mean) / self.std) / self.heat, 1)
 
 def main():
-    random.seed(0); cache = "names-cache.pt"
-    store = torch.load(cache, weights_only=False) if os.path.exists(cache) else {}
+    random.seed(0); store = Store("names-cache")
     with zipfile.ZipFile(ZIP) as z: every = [n for n in z.namelist() if n.lower().endswith((".jpg", ".jpeg", ".png"))]
     photos = sorted(n for n in every if n.startswith("photos/")); made = collections.defaultdict(list); part = lambda n: n.split("/")[1]
     for n in sorted(every):
         if n.startswith("renders/"): made[part(n)].append(n)
-    extra = sorted("conveyor/" + os.path.relpath(f, CONVEYOR) for f in glob.glob(f"{CONVEYOR}/*/*.jpeg")) if CONVEYOR else []
+    extra = ["conveyor/" + os.path.relpath(f, CONVEYOR) for d in sorted(glob.glob(f"{CONVEYOR}/*/")) for f in sorted(glob.glob(d + "*.jpeg"), key=lambda f: f[-8:])[:CONVEYORS]] if CONVEYOR else []
     wanted = photos + [n for l in made.values() for n in random.sample(l, min(RENDERS, len(l)))] + extra
     labels = sorted({part(n) for n in photos + extra}); index = {l: i for i, l in enumerate(labels)}; has_photos = {part(n) for n in photos}
     groups = [[n for n in wanted if n not in store]]
     if TAGGED: # only photos data.zip doesn't already hold, or test photos would slip into training
         have = {taken(n) for n in photos}
-        with zipfile.ZipFile(TAGGED) as z: groups.append([n for n in z.namelist() if n.endswith(".jpg") and n.split("/")[-2] in index and taken(n) not in have and not any(k.startswith("tagged/") for k in store)])
-    if any(groups):
-        with ProcessPoolExecutor() as pool: store |= {n: (j, m) for out in pool.map(prepare, [g[i:i + 100] for g in groups for i in range(0, len(g), 100)]) for n, j, m in out}
-        torch.save(store, cache)
+        with zipfile.ZipFile(TAGGED) as z: groups.append([n for n in z.namelist() if n.endswith(".jpg") and n.split("/")[-2] in index and taken(n) not in have])
+        done = {taken(n) for n in store if n.startswith("tagged/")}; groups[1] = [n for n in groups[1] if taken(n) not in done]
+    with ProcessPoolExecutor() as pool:
+        for out in pool.map(prepare, [g[i:i + 100] for g in groups for i in range(0, len(g), 100)]):
+            if out: store.add(out)
+    store.ready()
     if not MINUTES: return print(len(store), "pictures ready")
     photos = [n for n in photos if n in store]; train, days, late = split(photos); mine = [n for n in store if part(n) in index]
     renders = [n for n in mine if n.startswith(("renders/", "conveyor/"))]; tagged = [n for n in mine if n.startswith("tagged/")]; blind = []
@@ -132,10 +151,10 @@ def main():
             hide = set(random.sample(sorted((has_photos & {part(n) for n in extra}) - {part(n) for n in days}), 20))
             blind = [n for n in photos if part(n) in hide]; train = [n for n in train if part(n) not in hide]; late = [n for n in late if part(n) not in hide]
             renders = [n for n in renders if part(n) not in hide or n.startswith("conveyor/")]
-    item = lambda n: (*store[n], index[part(n)])
+    item = lambda n: (*store[n], index[part(n)])   # read when needed
     print(len(labels), "parts;", len(train), "photos and", len(renders), "computer-made pictures to train on;", len(days), "photos from another session and", len(late), "later ones to test", flush=True)
     floors = [cv2.imread(f) for f in sorted(glob.glob(f"{FLOORS}/*.jpg"))] if FLOORS else []
-    train_items = [item(n) for n in train + renders]; count = collections.Counter(i[2] for i in train_items)
+    learn = train + renders; count = collections.Counter(map(part, learn))
     device = "cuda" if torch.cuda.is_available() else "cpu"; batch = 64
     model = torchvision.models.mobilenet_v3_large(weights="IMAGENET1K_V2"); model.classifier[3] = torch.nn.Linear(1280, len(labels)); model.to(device, memory_format=torch.channels_last)
     if os.path.exists("names.pt"): # carry on, matching up the parts by name in case some were added
@@ -147,8 +166,8 @@ def main():
         model.load_state_dict(old); print("carrying on from names.pt")
     json.dump(labels, open("names.json", "w"))
     mean, std = (torch.tensor(v, device=device).view(1, 3, 1, 1) for v in ([.485, .456, .406], [.229, .224, .225]))
-    sampler = torch.utils.data.WeightedRandomSampler([count[i[2]] ** -.5 for i in train_items], 10**7)
-    loader = torch.utils.data.DataLoader(Pictures(train_items, floors, True), batch, sampler=sampler, num_workers=max(1, os.cpu_count() // 2), worker_init_fn=lambda i: random.seed(torch.initial_seed()))
+    sampler = torch.utils.data.WeightedRandomSampler([count[part(n)] ** -.5 for n in learn], 10**7)
+    loader = torch.utils.data.DataLoader(Pictures(learn, item, floors), batch, sampler=sampler, num_workers=max(1, os.cpu_count() // 2), worker_init_fn=lambda i: random.seed(torch.initial_seed()))
     top = 1.5e-3; opt = torch.optim.AdamW(model.parameters(), lr=top, weight_decay=.02); average = {k: v.detach().clone() for k, v in model.state_dict().items()}
     start, recent = time.time(), []; model.train()
     for step, (px, y) in enumerate(loader):
