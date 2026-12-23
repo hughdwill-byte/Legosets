@@ -1,6 +1,6 @@
 /**
  * Drives the built app in Chromium. Brickognize and GitHub are faked, so nothing real is ever called.
- * Run `npm run build` first. Pass names to run only some parts: node tests/browser.ts photo sweep sync offline
+ * Run `npm run build` first. Pass names to run only some parts: node tests/browser.ts photo mistakes sweep sync offline
  */
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -96,6 +96,19 @@ const parts: Record<string, () => Promise<void>> = {
     const [file] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: 'Save a backup' }).click()]);
     const saved = JSON.parse(readFileSync(await file.path(), 'utf8'));
     assert.equal(Object.keys(saved.pictures).length, 1); assert.equal(saved.designs.length, 1);
+    await app.close();
+  },
+
+  /** A damaged photo, and changing one's mind about sending pieces. */
+  async mistakes() {
+    const app = await openApp({ built: true, context: phone }), { page: p } = app;
+    await fakes(app.context); await p.goto(`${app.url}#/scan`);
+    const bad = { name: 'bad.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('not a picture') };
+    const choose = async (files: object) => { const [c] = await Promise.all([p.waitForEvent('filechooser'), p.getByRole('button', { name: /Choose photos/ }).click()]); await c.setFiles(files); };
+    await choose(bad); await p.getByText('couldn\'t be scanned').waitFor(); await heading(p, 'New scan');
+    await choose([bad, { name: 'good.jpg', mimeType: 'image/jpeg', buffer: readFileSync(PHOTO) }]); await heading(p, 'Check the outlines');
+    await p.getByRole('button', { name: 'Identify' }).click(); await p.locator('dialog').getByRole('button', { name: 'Cancel' }).click();
+    await p.getByRole('button', { name: 'Identify now' }).click(); await p.getByRole('button', { name: 'Send pieces' }).click(); await p.getByText(/^Identifying/).waitFor();
     await app.close();
   },
 

@@ -1,17 +1,21 @@
 /** The Scan tab: photos and the live sweep, then checking the outlines before identifying. */
 import { boundsOf, compose, IDENTITY, type Box, type Pose } from './geometry.ts';
-import { runQueue } from './identify.ts';
+import { runQueue, waiting } from './identify.ts';
 import { viewer } from './picture.ts';
 import { blobs, fillSection, newId, sections, settings, stamp, type Piece } from './store.ts';
-import { app, attempt, blobUrl, confirmDialog, go, h, onLeave, pickFiles, svg } from './ui.ts';
+import { app, attempt, blobUrl, confirmDialog, go, h, onLeave, pickFiles, svg, toast } from './ui.ts';
 import { toPicture, vision } from './vision.ts';
 import type { FoundPiece, Joined } from './vision.worker.ts';
 
 export function scanPage(replaceId?: string): HTMLElement {
   const old = replaceId ? sections.get(replaceId) : undefined, page = h('div');
   const photos = async (files: File[]) => {
-    for (const [i, f] of files.entries()) await checkScan(page, f, { id: i ? undefined : old?.id, name: i ? undefined : old?.name, of: files.length > 1 ? `Photo ${i + 1} of ${files.length}` : '' });
-    if (files.length) go('#/collection');
+    let scanned = 0;
+    for (const [i, f] of files.entries()) {
+      try { await checkScan(page, f, { id: i ? undefined : old?.id, name: i ? undefined : old?.name, of: files.length > 1 ? `Photo ${i + 1} of ${files.length}` : '' }); scanned++; }
+      catch (e) { console.error(e); toast(`“${f.name}” couldn't be scanned. It may be damaged, or not a picture.`); }
+    }
+    if (scanned) go('#/collection'); else if (files.length) page.replaceWith(scanPage(replaceId));
   };
   page.append(
     h('h1', {}, old ? `Scan “${old.name}” again` : 'New scan'),
@@ -88,11 +92,10 @@ const attempt2 = <A>(fn: (a: A) => Promise<void>) => (a: A) => void attempt(() =
 
 /** Brickognize keeps what it's sent, so the owner agrees once before the first piece goes. */
 export async function askAndRun() {
-  if (!await settings.get('brickognizeOk')) {
+  if (waiting().length && !await settings.get('brickognizeOk')) {
     const ok = await confirmDialog('Send pieces to Brickognize?',
       'To name each piece, the app sends a small picture of just that piece to brickognize.com, one a second. Brickognize may keep those pictures and use them for training. The picture of your whole floor is never sent.', 'Send pieces');
-    if (!ok) return;
-    await settings.put('brickognizeOk', true);
+    if (ok) await settings.put('brickognizeOk', true); // if not, the queue shows "Identify now" for later
   }
   if (app.data) void runQueue(app.data);
 }
