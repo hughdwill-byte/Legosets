@@ -1,26 +1,39 @@
-"""Trains the brick recogniser: which of 447 parts is this? Makes names.onnx and names.json for public/models/.
+"""Trains the brick recogniser: which part is this? Makes names.onnx and names.json for public/models/.
 
     pip install torch torchvision onnx onnxruntime opencv-python-headless
-    python train_names.py data.zip [minutes] [folder of floor photos]
+    python train_names.py data.zip [minutes] [floor photos] [tagged.zip] [conveyor folder] [all]
 
-data.zip is "LEGO bricks for training classification network" (Boiński et al., CC BY 4.0), https://doi.org/10.34808/rcza-jy08.
+The brick pictures are by Boiński et al., Gdańsk University of Technology, CC BY 4.0:
+  data.zip         LEGO bricks for training classification network, https://doi.org/10.34808/rcza-jy08
+  tagged.zip       Tagged images with LEGO bricks part 2, version 1.1, https://doi.org/10.34808/dmx2-p304
+  conveyor folder  <part>/*.jpeg out of cropped_opencv/ in LDRAW based renders..., version 3.0, https://doi.org/10.34808/xfgk-6f77
 Never add photos from test-photos/. The score printed at the end is on photos kept out of training.
+With "all", the final version learns from those too, so its score means nothing.
 """
 import collections, glob, json, math, os, random, re, sys, time, zipfile
 from concurrent.futures import ProcessPoolExecutor
+import xml.etree.ElementTree as ET
 import cv2, numpy as np, torch, torchvision
 
-ZIP, MINUTES, FLOORS = sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else 90, sys.argv[3] if len(sys.argv) > 3 else ""
+ZIP, MINUTES, FLOORS, TAGGED, CONVEYOR, ALL = sys.argv[1:7] + ["", "90", "", "", "", ""][len(sys.argv) - 1:]
+MINUTES = float(MINUTES)
 SIDE, KEEP, RENDERS = 192, 224, 120    # picture side for the model; stored side; computer-made pictures per part, for the rarer colours and angles
 cv2.setNumThreads(0)
+
+def bricks(z, name):
+    """Cuts every brick out of a tagged photo, with a little margin."""
+    img = cv2.imdecode(np.frombuffer(z.read(name), np.uint8), cv2.IMREAD_COLOR); part = name.split("/")[-2]
+    for i, b in enumerate(ET.fromstring(z.read(name[:-3] + "xml")).iter("bndbox")):
+        x, y, X, Y = (int(float(b.find(k).text)) for k in ("xmin", "ymin", "xmax", "ymax")); m = int(.04 * max(X - x, Y - y))
+        if min(X - x, Y - y) > 40: yield f"tagged/{part}/{i}_{name.split('/')[-1]}", img[max(0, y - m):Y + m, max(0, x - m):X + m]
 
 def prepare(names):
     """Shrinks each picture and works out which pixels are brick, so the background can be swapped."""
     out = []
-    with zipfile.ZipFile(ZIP) as z:
-        for n in names:
-            img = cv2.imdecode(np.frombuffer(z.read(n), np.uint8), cv2.IMREAD_COLOR)
-            if img is None: continue
+    with zipfile.ZipFile(TAGGED if names[0].startswith("PART_") else ZIP) as z:
+        for n, img in (x for n in names for x in (bricks(z, n) if n.startswith("PART_") else
+                       [(n, cv2.imread(f"{CONVEYOR}/{n[9:]}") if n.startswith("conveyor/") else cv2.imdecode(np.frombuffer(z.read(n), np.uint8), cv2.IMREAD_COLOR))])):
+            if img is None or not img.size: continue
             k = KEEP / max(img.shape[:2]); img = cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_AREA if k < 1 else cv2.INTER_LINEAR)
             h, w = img.shape[:2]; mask = None
             if min(h, w) > 24:
@@ -33,11 +46,12 @@ def prepare(names):
             out.append((n, cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 92])[1], mask))
     return out
 
+taken = lambda n: int(re.findall(r"\d{13}", n)[-1])
 def split(photos):
     """Per part: the last photo session is the test if there were several, otherwise the last 15% taken."""
     train, days, late = [], [], []
     by = collections.defaultdict(list)
-    for n in photos: by[n.split("/")[1]].append((int(re.findall(r"\d{13}", n)[-1]), n))
+    for n in photos: by[n.split("/")[1]].append((taken(n), n))
     for l in by.values():
         l.sort(); cuts = [i for i in range(1, len(l)) if l[i][0] - l[i - 1][0] > 20 * 60000]
         if cuts and cuts[-1] >= 5: train += l[:cuts[-1]]; days += l[cuts[-1]:]
@@ -92,22 +106,46 @@ def main():
     random.seed(0); cache = "names-cache.pt"
     store = torch.load(cache, weights_only=False) if os.path.exists(cache) else {}
     with zipfile.ZipFile(ZIP) as z: every = [n for n in z.namelist() if n.lower().endswith((".jpg", ".jpeg", ".png"))]
-    photos = sorted(n for n in every if n.startswith("photos/")); made = collections.defaultdict(list)
+    photos = sorted(n for n in every if n.startswith("photos/")); made = collections.defaultdict(list); part = lambda n: n.split("/")[1]
     for n in sorted(every):
-        if n.startswith("renders/"): made[n.split("/")[1]].append(n)
-    wanted = [n for n in photos + [n for l in made.values() for n in random.sample(l, min(RENDERS, len(l)))] if n not in store]
-    if wanted:
-        with ProcessPoolExecutor() as pool: store |= {n: (j, m) for part in pool.map(prepare, [wanted[i:i + 250] for i in range(0, len(wanted), 250)]) for n, j, m in part}
+        if n.startswith("renders/"): made[part(n)].append(n)
+    extra = sorted("conveyor/" + os.path.relpath(f, CONVEYOR) for f in glob.glob(f"{CONVEYOR}/*/*.jpeg")) if CONVEYOR else []
+    wanted = photos + [n for l in made.values() for n in random.sample(l, min(RENDERS, len(l)))] + extra
+    labels = sorted({part(n) for n in photos + extra}); index = {l: i for i, l in enumerate(labels)}; has_photos = {part(n) for n in photos}
+    groups = [[n for n in wanted if n not in store]]
+    if TAGGED: # only photos data.zip doesn't already hold, or test photos would slip into training
+        have = {taken(n) for n in photos}
+        with zipfile.ZipFile(TAGGED) as z: groups.append([n for n in z.namelist() if n.endswith(".jpg") and n.split("/")[-2] in index and taken(n) not in have and not any(k.startswith("tagged/") for k in store)])
+    if any(groups):
+        with ProcessPoolExecutor() as pool: store |= {n: (j, m) for out in pool.map(prepare, [g[i:i + 100] for g in groups for i in range(0, len(g), 100)]) for n, j, m in out}
         torch.save(store, cache)
-    photos = [n for n in store if n.startswith("photos/")]; labels = sorted({n.split("/")[1] for n in photos}); index = {l: i for i, l in enumerate(labels)}
-    train, days, late = split(photos); renders = [n for n in store if n.startswith("renders/") and n.split("/")[1] in index]
-    item = lambda n: (*store[n], index[n.split("/")[1]])
+    if not MINUTES: return print(len(store), "pictures ready")
+    photos = [n for n in photos if n in store]; train, days, late = split(photos); mine = [n for n in store if part(n) in index]
+    renders = [n for n in mine if n.startswith(("renders/", "conveyor/"))]; tagged = [n for n in mine if n.startswith("tagged/")]; blind = []
+    if ALL: train = photos + tagged
+    else:
+        until = {}   # nothing from a test session, nor after it
+        for l, gap in ((days, 20 * 60000), (late, 0)):
+            for n in l: until[part(n)] = min(taken(n) - gap, until.get(part(n), 10**15))
+        train += [n for n in tagged if taken(n) < until.get(part(n), 10**15)]
+        if CONVEYOR: # some parts learn from computer-made pictures alone, to see how well that works on their real photos
+            hide = set(random.sample(sorted((has_photos & {part(n) for n in extra}) - {part(n) for n in days}), 20))
+            blind = [n for n in photos if part(n) in hide]; train = [n for n in train if part(n) not in hide]; late = [n for n in late if part(n) not in hide]
+            renders = [n for n in renders if part(n) not in hide or n.startswith("conveyor/")]
+    item = lambda n: (*store[n], index[part(n)])
     print(len(labels), "parts;", len(train), "photos and", len(renders), "computer-made pictures to train on;", len(days), "photos from another session and", len(late), "later ones to test", flush=True)
     floors = [cv2.imread(f) for f in sorted(glob.glob(f"{FLOORS}/*.jpg"))] if FLOORS else []
     train_items = [item(n) for n in train + renders]; count = collections.Counter(i[2] for i in train_items)
     device = "cuda" if torch.cuda.is_available() else "cpu"; batch = 64
-    model = torchvision.models.mobilenet_v3_large(weights="IMAGENET1K_V2"); model.classifier[3] = torch.nn.Linear(1280, len(labels)); model.to(device)
-    if os.path.exists("names.pt"): model.load_state_dict(torch.load("names.pt")); print("carrying on from names.pt")
+    model = torchvision.models.mobilenet_v3_large(weights="IMAGENET1K_V2"); model.classifier[3] = torch.nn.Linear(1280, len(labels)); model.to(device, memory_format=torch.channels_last)
+    if os.path.exists("names.pt"): # carry on, matching up the parts by name in case some were added
+        old = torch.load("names.pt"); known = json.load(open("names.json")); new = model.state_dict()
+        for k in ("classifier.3.weight", "classifier.3.bias"):
+            for i, l in enumerate(known):
+                if l in index: new[k][index[l]] = old[k][i]
+            old[k] = new[k]
+        model.load_state_dict(old); print("carrying on from names.pt")
+    json.dump(labels, open("names.json", "w"))
     mean, std = (torch.tensor(v, device=device).view(1, 3, 1, 1) for v in ([.485, .456, .406], [.229, .224, .225]))
     sampler = torch.utils.data.WeightedRandomSampler([count[i[2]] ** -.5 for i in train_items], 10**7)
     loader = torch.utils.data.DataLoader(Pictures(train_items, floors, True), batch, sampler=sampler, num_workers=max(1, os.cpu_count() // 2), worker_init_fn=lambda i: random.seed(torch.initial_seed()))
@@ -117,7 +155,7 @@ def main():
         done = (time.time() - start) / 60 / MINUTES
         if done >= 1: break
         for g in opt.param_groups: g["lr"] = top * min(1, (step + 1) / 200) * (.01 + .99 * (1 + math.cos(math.pi * done)) / 2)
-        loss = torch.nn.functional.cross_entropy(model((px.to(device).float() / 255 - mean) / std), y.to(device), label_smoothing=.05)
+        loss = torch.nn.functional.cross_entropy(model(((px.to(device).float() / 255 - mean) / std).contiguous(memory_format=torch.channels_last)), y.to(device), label_smoothing=.05)
         opt.zero_grad(); loss.backward(); opt.step(); recent.append(loss.item()); keep = min(.998, step / (step + 20))
         with torch.no_grad():
             for k, v in model.state_dict().items(): average[k].lerp_(v, 1 - keep) if v.dtype.is_floating_point else average[k].copy_(v)
@@ -134,12 +172,13 @@ def main():
         return torch.cat(logits), torch.tensor(ys)
     random.shuffle(late); random.shuffle(days); fit = run(days[:1500])   # only the heat is fitted on these. Under familiar lamps it would come out far too sure of itself
     heat = min(np.arange(.4, 2.5, .05), key=lambda t: torch.nn.functional.cross_entropy(fit[0] / t, fit[1]).item())
-    for name, l, swap in (("Another session", days[1500:], False), ("Later in the same session", late[:3000], False), ("Another session, floors swapped, turned, dimmed and blurred", days[1500:], True)):
+    for name, l, swap in (("Another session", days[1500:], False), ("Later in the same session", late[:3000], False), ("Another session, floors swapped, turned, dimmed and blurred", days[1500:], True),
+                          *([("Parts learned from computer-made pictures only, on their real photos", random.sample(blind, min(len(blind), 2000)), False)] if blind else [])):
         g, y = run(l, swap); p = (g / heat).softmax(1); v, b = p.topk(5); ok = b[:, 0] == y; sure = v[:, 0] >= .9
         print(f"{name}: {len(y)} photos, right first time {100 * ok.float().mean():.1f}%, in the best five {100 * (b == y[:, None]).any(1).float().mean():.1f}%; "
               f"at least 90% sure on {100 * sure.float().mean():.0f}% of them, and {100 * ok[sure].float().mean():.1f}% of those right")
         wrong = collections.Counter((labels[a], labels[c]) for a, c in zip(y[~ok].tolist(), b[~ok, 0].tolist())); print("   most mixed up (real, said):", wrong.most_common(8))
     torch.onnx.export(ForBrowser(model, float(heat)), torch.rand(1, 3, SIDE, SIDE), "names.onnx", input_names=["picture"], output_names=["chance"], dynamic_axes={"picture": {0: "n"}, "chance": {0: "n"}}, opset_version=17, dynamo=False)
-    json.dump(labels, open("names.json", "w")); print(f"names.onnx is {os.path.getsize('names.onnx') / 1e6:.1f} MB")
+    print(f"names.onnx is {os.path.getsize('names.onnx') / 1e6:.1f} MB")
 
 if __name__ == "__main__": main()
