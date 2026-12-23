@@ -11,7 +11,7 @@ from concurrent.futures import ProcessPoolExecutor
 import cv2, numpy as np, torch, torchvision
 
 ZIP, MINUTES, FLOORS = sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else 90, sys.argv[3] if len(sys.argv) > 3 else ""
-SIDE, KEEP, RENDERS = 192, 224, 40     # picture side for the model; stored side; computer-made pictures per part, for the rarer colours and angles
+SIDE, KEEP, RENDERS = 192, 224, 120    # picture side for the model; stored side; computer-made pictures per part, for the rarer colours and angles
 cv2.setNumThreads(0)
 
 def prepare(names):
@@ -56,7 +56,7 @@ def view(r, jpg, mask, floors, train):
     k = SIDE / max(w * c + h * s, w * s + h * c) * r.uniform(.82, 1.12)
     M = cv2.getRotationMatrix2D((w / 2, h / 2), t, k); M[:, 2] += [SIDE / 2 - w / 2 + r.normal(0, 5), SIDE / 2 - h / 2 + r.normal(0, 5)]
     out = cv2.warpAffine(img, M, (SIDE, SIDE), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE).astype(np.float32)
-    if mask is not None and r.random() < .65:
+    if mask is not None and r.random() < .8:
         a = cv2.warpAffine(cv2.resize(cv2.imdecode(mask, 0), (w, h)), M, (SIDE, SIDE)).astype(np.float32)[..., None] / 255
         if floors and r.random() < .6:
             f = floors[r.integers(len(floors))]; z = int(r.integers(48, min(f.shape[:2]) + 1)); y, x = r.integers(f.shape[0] - z + 1), r.integers(f.shape[1] - z + 1)
@@ -64,12 +64,14 @@ def view(r, jpg, mask, floors, train):
         else: floor = np.clip(r.uniform(20, 240) + r.normal(0, 25, 3), 0, 255) + r.uniform(0, 70) * (noise(r, int(r.integers(4, 90))) - .5)
         shade = cv2.GaussianBlur(a, (0, 0), r.uniform(2, 9)); shade = np.roll(shade, r.integers(-12, 13, 2), (0, 1))[..., None]
         out = out * a + floor * (1 - r.uniform(0, .6) * shade) * (1 - a)
-    if r.random() < .5: # another brick colour: the shape is the lesson, not the colour
+    if r.random() < .7: # another brick colour: the shape is the lesson, not the colour
         hsv = cv2.cvtColor(np.clip(out, 0, 255).astype(np.uint8), cv2.COLOR_BGR2HSV); hsv[..., 0] = (hsv[..., 0].astype(int) + int(r.integers(180))) % 180
-        if r.random() < .3: hsv[..., 1] = (hsv[..., 1] * r.uniform(0, .4)).astype(np.uint8)
+        if r.random() < .35: hsv[..., 1] = (hsv[..., 1] * r.uniform(0, .4)).astype(np.uint8)
         out = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR).astype(np.float32)
-    out = ((out - 128) * r.uniform(.7, 1.25) + 128) * r.uniform(.6, 1.3) * r.uniform(.9, 1.1, 3)
-    if r.random() < .35: out = cv2.GaussianBlur(out, (0, 0), r.uniform(.4, 2))
+    out = ((out - 128) * r.uniform(.7, 1.25) + 128) * r.uniform(.5, 1.7)
+    # Each part was photographed under only one or two lamps, so without strong tints the model learns the lamp instead of the part.
+    warm = r.normal(0, .2); out = out * np.exp([-warm, r.normal(0, .06), warm])
+    if r.random() < .45: out = cv2.GaussianBlur(out, (0, 0), r.uniform(.4, 2.6))
     return np.clip(out + r.normal(0, r.uniform(0, 8), out.shape), 0, 255).astype(np.uint8)   # never mirrored: some parts are left- or right-handed
 
 tensor = lambda im: torch.from_numpy(im[..., ::-1].transpose(2, 0, 1).copy())
@@ -88,14 +90,14 @@ class ForBrowser(torch.nn.Module):
 
 def main():
     random.seed(0); cache = "names-cache.pt"
-    if os.path.exists(cache): store = torch.load(cache, weights_only=False)
-    else:
-        with zipfile.ZipFile(ZIP) as z: every = [n for n in z.namelist() if n.lower().endswith((".jpg", ".jpeg", ".png"))]
-        photos = sorted(n for n in every if n.startswith("photos/")); made = collections.defaultdict(list)
-        for n in sorted(every):
-            if n.startswith("renders/"): made[n.split("/")[1]].append(n)
-        wanted = photos + [n for l in made.values() for n in random.sample(l, min(RENDERS, len(l)))]
-        with ProcessPoolExecutor() as pool: store = {n: (j, m) for part in pool.map(prepare, [wanted[i:i + 250] for i in range(0, len(wanted), 250)]) for n, j, m in part}
+    store = torch.load(cache, weights_only=False) if os.path.exists(cache) else {}
+    with zipfile.ZipFile(ZIP) as z: every = [n for n in z.namelist() if n.lower().endswith((".jpg", ".jpeg", ".png"))]
+    photos = sorted(n for n in every if n.startswith("photos/")); made = collections.defaultdict(list)
+    for n in sorted(every):
+        if n.startswith("renders/"): made[n.split("/")[1]].append(n)
+    wanted = [n for n in photos + [n for l in made.values() for n in random.sample(l, min(RENDERS, len(l)))] if n not in store]
+    if wanted:
+        with ProcessPoolExecutor() as pool: store |= {n: (j, m) for part in pool.map(prepare, [wanted[i:i + 250] for i in range(0, len(wanted), 250)]) for n, j, m in part}
         torch.save(store, cache)
     photos = [n for n in store if n.startswith("photos/")]; labels = sorted({n.split("/")[1] for n in photos}); index = {l: i for i, l in enumerate(labels)}
     train, days, late = split(photos); renders = [n for n in store if n.startswith("renders/") and n.split("/")[1] in index]
@@ -130,14 +132,14 @@ def main():
             with torch.no_grad(): logits.append(model((px - mean.cpu()) / std.cpu()))
             ys += [y for *_, y in items]
         return torch.cat(logits), torch.tensor(ys)
-    random.shuffle(late); random.shuffle(days); fit = run(late[:1500])   # only the heat is fitted on these
+    random.shuffle(late); random.shuffle(days); fit = run(days[:1500])   # only the heat is fitted on these. Under familiar lamps it would come out far too sure of itself
     heat = min(np.arange(.4, 2.5, .05), key=lambda t: torch.nn.functional.cross_entropy(fit[0] / t, fit[1]).item())
-    for name, l, swap in (("Another session", days, False), ("Later in the same session", late[1500:4500], False), ("Another session, floors swapped, turned, dimmed and blurred", days, True)):
+    for name, l, swap in (("Another session", days[1500:], False), ("Later in the same session", late[:3000], False), ("Another session, floors swapped, turned, dimmed and blurred", days[1500:], True)):
         g, y = run(l, swap); p = (g / heat).softmax(1); v, b = p.topk(5); ok = b[:, 0] == y; sure = v[:, 0] >= .9
         print(f"{name}: {len(y)} photos, right first time {100 * ok.float().mean():.1f}%, in the best five {100 * (b == y[:, None]).any(1).float().mean():.1f}%; "
               f"at least 90% sure on {100 * sure.float().mean():.0f}% of them, and {100 * ok[sure].float().mean():.1f}% of those right")
         wrong = collections.Counter((labels[a], labels[c]) for a, c in zip(y[~ok].tolist(), b[~ok, 0].tolist())); print("   most mixed up (real, said):", wrong.most_common(8))
-    torch.onnx.export(ForBrowser(model, float(heat)), torch.rand(1, 3, SIDE, SIDE), "names.onnx", input_names=["picture"], output_names=["chance"], opset_version=17, dynamo=False)
+    torch.onnx.export(ForBrowser(model, float(heat)), torch.rand(1, 3, SIDE, SIDE), "names.onnx", input_names=["picture"], output_names=["chance"], dynamic_axes={"picture": {0: "n"}, "chance": {0: "n"}}, opset_version=17, dynamo=False)
     json.dump(labels, open("names.json", "w")); print(f"names.onnx is {os.path.getsize('names.onnx') / 1e6:.1f} MB")
 
 if __name__ == "__main__": main()
