@@ -52,6 +52,10 @@ Phone first, large tap targets, one-handed use. Never signal anything by colour 
 - Its terms describe personal, non-commercial use and let it keep uploaded images, including for training. Send only the
   small crop of each piece, never the whole floor. Tell the owner on first use. Credit Brickognize and Rebrickable in Settings.
 
+**Our own part recogniser** (added while building, runs on the phone as a second opinion). Trained on open pictures from Gdańsk
+University of Technology, all CC BY 4.0: photos and renders https://doi.org/10.34808/rcza-jy08, tagged photos
+https://doi.org/10.34808/dmx2-p304, conveyor belt renders https://doi.org/10.34808/xfgk-6f77. Credit them in Settings.
+
 ## 4. Scanning
 
 ### Sweep
