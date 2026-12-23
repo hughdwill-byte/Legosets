@@ -18,6 +18,20 @@ Claude Code will tell you when each one is needed. You can do 1 and 2 now.
 6. **Add to your home screen.** iPhone: open the site in Safari, Share > Add to Home Screen.
    Android: open it in Chrome, menu > Add to Home screen.
 
+## Putting the app online
+
+1. **Key** (recommended): in this repository, Settings > Secrets and variables > Actions > New repository secret. Name it
+   `REBRICKABLE_KEY` and paste your Rebrickable key. Without it, rarer colours and some part numbers can't be translated.
+2. **Web page**: Settings > Pages > Build and deployment > Source: **GitHub Actions**.
+3. The site builds each time the `main` branch changes, and every Monday. To start it by hand: Actions > Build and deploy > Run workflow.
+   The address is shown on Settings > Pages.
+
+## Training the piece finder
+
+1. Go to colab.research.google.com, choose File > Open notebook > GitHub, paste this repository's address and open `training/train.ipynb`.
+2. Follow the three steps at the top of the notebook. It takes about two hours, mostly waiting.
+3. After you upload `detector.onnx`, open Actions > the newest run > finder-test to see how it scored on the test photos.
+
 ## Good scans
 - Loose pieces only, spread out so each one is visible. Gaps between them help.
 - Do about a square metre per section, then add another section for the rest.

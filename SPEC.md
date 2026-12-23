@@ -211,3 +211,17 @@ Stop after each one and show the owner.
 
 **Leave out unless asked:** accounts, sharing, prices, live outlines over the moving camera, built-up models. Deep piles are out too: hidden pieces
 can't be seen by any scanner.
+
+## 11. What changed while building
+
+- **Brickognize hides weak guesses.** By default it returns nothing that scores under 0.5, so the app asks for
+  `min_similarity_items=0.2`. Its documentation now calls `/predict/parts/` "legacy", so it may be replaced one day.
+- **`brickscope` can't run in a browser**, because it needs native Node modules. Its finder is plain JavaScript, so that one file is
+  copied into `src/vendor/` with its licence.
+- **Pieces have their own `updatedAt` and `deleted`.** Section 8 left them out, but "newest wins per piece" needs them.
+- **The detector is a small RetinaNet on MobileNetV3** from torchvision (BSD), not RF-DETR or YOLOX. It is already installed on Colab,
+  is under GitHub's 25 MB web upload limit, and could be tested here.
+- **The training photos come as `photos/<number of bricks>/`**, beside computer-made `renders/`, which are left out.
+- **Each chosen photo becomes its own section.** Photos that overlap would count pieces twice.
+- **One view per piece** is sent to Brickognize, though it accepts several.
+- The score limits for "certain" and "probably not LEGO" (`src/identify.ts`) are guesses until the owner has marked real results.
