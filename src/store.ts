@@ -135,8 +135,8 @@ export async function editPieces(changes: Map<string, Partial<Piece>>) {
     if (!s.pieces.some(p => changes.has(p.id))) continue;
     await saveSection({ ...s, pieces: s.pieces.map(p => changes.has(p.id) ? { ...p, ...changes.get(p.id), updatedAt: stamp(p.updatedAt) } : p) });
   }
-  // Once a piece is settled its crop is dead weight; the section picture still shows it.
-  for (const [id, c] of changes) if (c.status === 'ok' || c.deleted) await blobs.del(`crop:${id}`);
+  // Once the owner has checked a piece its crop is dead weight; the section picture still shows it.
+  for (const [id, c] of changes) if (c.confidence === 1 || c.deleted) await blobs.del(`crop:${id}`);
 }
 export const editPiece = (id: string, change: Partial<Piece>) => editPieces(new Map([[id, change]]));
 

@@ -21,7 +21,7 @@ export function interpret(data: Data, answer: any): Result {
   const top = guesses[0];
   if (!top || top.score < NOT_LEGO) return { part: '', color: -1, confidence: top?.score ?? 0, guesses, status: 'not-lego' };
   const { color, unsure } = pickColor(data, top.part, Array.isArray(answer.colors) ? answer.colors : []);
-  return { part: top.part, color, confidence: top.score, guesses, status: top.score < SURE || unsure ? 'review' : 'ok' };
+  return { part: top.part, color, confidence: Math.min(top.score, 0.999), /* 1 means the owner checked it */ guesses, status: top.score < SURE || unsure ? 'review' : 'ok' };
 }
 
 export function pickColor(data: Data, part: string, raw: any[]): { color: number; unsure: boolean } {

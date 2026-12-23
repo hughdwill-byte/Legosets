@@ -2,7 +2,7 @@
 import { askAndRun } from './scan.ts';
 import { queue, waiting } from './identify.ts';
 import { viewer, type Shape } from './picture.ts';
-import { addTyped, allPieces, blobs, deleteSection, editPiece, isCounted, livePieces, liveSections, saveSection, sections, stamp, type Guess, type Piece, type Section } from './store.ts';
+import { addTyped, allPieces, blobs, deleteSection, editPiece, editPieces, isCounted, livePieces, liveSections, saveSection, sections, stamp, type Guess, type Piece, type Section } from './store.ts';
 import { app, attempt, blobUrl, colorSelect, confirmDialog, dialog, go, h, live, onLeave, pieceImage, swatch, toast } from './ui.ts';
 
 export const plural = (n: number, one: string, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`;
@@ -184,6 +184,21 @@ export function showPage(part: string, color: number): HTMLElement {
 
 export const toReview = () => allPieces().filter(({ p }) => p.status === 'review').sort((a, b) => a.p.confidence - b.p.confidence);
 
+/** Names the app was sure of but nobody has looked at, grouped so a whole group takes one glance. Checked pieces have confidence 1. */
+function quickCheck(): HTMLElement | false {
+  const data = app.data, todo = allPieces().filter(({ p }) => p.status === 'ok' && p.guesses.length && p.confidence < 1);
+  if (!data || !todo.length) return false;
+  const groups = [...Map.groupBy(todo, ({ p }) => `${p.part}/${p.color}`).values()].sort((a, b) => b.length - a.length);
+  return h('section', {}, h('h2', {}, 'Quick check'), h('p', {}, `${plural(todo.length, 'piece')} named but not checked by you. Tap any picture that doesn't match its name, then confirm the rest.`),
+    groups.slice(0, 20).map(all => {
+      const list = all.slice(0, 24), { p } = list[0], img = p.guesses.find(g => g.part === p.part)?.img, name = data.partName(p.part);
+      return h('div', { class: 'check' },
+        h('div', { class: 'row' }, img ? h('img', { class: 'thumb', src: img, alt: 'Catalogue picture', loading: 'lazy' }) : '', h('span', { class: 'grow' }, name, h('small', {}, swatch(data, p.color), ` ${data.colorName(p.color)}`)),
+          h('button', { 'aria-label': `Confirm ${plural(list.length, 'piece')}: ${name}`, onclick: attempt(async () => { await editPieces(new Map(list.map(({ p }) => [p.id, { confidence: 1 }]))); }) }, list.length === 1 ? 'Right' : `All ${list.length} right`)),
+        h('div', { class: 'crops' }, list.map(({ s, p }) => h('button', { 'aria-label': `Change this ${name}`, onclick: () => editDialog(s, p) }, pieceImage(s, p, 'thumb')))));
+    }), groups.length > 20 && h('p', { class: 'note' }, 'More appear as you confirm these.'));
+}
+
 export function reviewPage(): HTMLElement {
   const skipped = new Set<string>(), page = h('div'), editor = h('section'), rest = h('div');
   let showing = '';
@@ -200,7 +215,7 @@ export function reviewPage(): HTMLElement {
   rest.append(live(() => {
     draw();
     const not = allPieces().filter(({ p }) => p.status === 'not-lego'), sure = allPieces().filter(({ p }) => p.status === 'ok' && p.guesses.length).length;
-    return [h('p', { class: 'note' }, `${plural(sure, 'piece')} identified with confidence. Open a section to change any of them.`),
+    return [h('p', { class: 'note' }, `${plural(sure, 'piece')} identified with confidence. Open a section to change any of them.`), quickCheck(),
       not.length > 0 && h('section', {}, h('h2', {}, 'Probably not LEGO'), h('ul', { class: 'list' }, not.slice(0, 100).map(({ s, p }) => h('li', {}, h('button', { class: 'item', onclick: () => editDialog(s, p) }, pieceImage(s, p, 'thumb'), h('span', { class: 'grow' }, `In ${s.name}`))))))];
   }));
   page.append(h('h1', {}, 'Review'), count, editor, rest);

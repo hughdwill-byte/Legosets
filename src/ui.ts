@@ -87,6 +87,8 @@ export const colorSelect = (data: Data, part: string, value: number, onchange: (
   return s;
 };
 
+/** Scan pictures opened for this page, so many small pictures share one. */
+const open = new Map<string, Promise<ImageBitmap>>();
 /** The piece's crop, or the same area cut from the section picture. */
 export function pieceImage(s: Section, p: Piece, cls = 'crop'): HTMLElement {
   const img = h('img', { class: cls, alt: 'The piece as scanned' });
@@ -95,11 +97,12 @@ export function pieceImage(s: Section, p: Piece, cls = 'crop'): HTMLElement {
     if (crop) { img.src = blobUrl(crop); return; }
     const pic = s.picture && p.outline.length ? await blobs.get(`pic:${s.picture.file}`) : undefined;
     if (!pic) { img.alt = 'No picture on this device'; return; }
-    const full = await createImageBitmap(pic), xs = p.outline.map(q => q[0] * full.width), ys = p.outline.map(q => q[1] * full.height);
+    const file = s.picture!.file;
+    if (!open.has(file)) { if (!open.size) onLeave(() => { open.forEach(b => void b.then(x => x.close(), () => {})); open.clear(); }); open.set(file, createImageBitmap(pic)); }
+    const full = await open.get(file)!, xs = p.outline.map(q => q[0] * full.width), ys = p.outline.map(q => q[1] * full.height);
     const x = Math.min(...xs), y = Math.min(...ys), w = Math.max(...xs) - x, hh = Math.max(...ys) - y, pad = 0.1 * Math.max(w, hh);
     const c = h('canvas', { width: Math.max(1, w + 2 * pad), height: Math.max(1, hh + 2 * pad) });
     c.getContext('2d')!.drawImage(full, pad - x, pad - y);
-    full.close();
     c.toBlob(b => { if (b) img.src = blobUrl(b); }, 'image/jpeg');
   })();
   return img;

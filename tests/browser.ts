@@ -66,6 +66,9 @@ const parts: Record<string, () => Promise<void>> = {
     const before = Number((await p.locator('#tabs').textContent()).match(/Review \((\d+)\)/)[1]);
     await p.getByRole('button', { name: await p.getByText('cut off by the edge').count() ? 'Remove' : 'This is right' }).click();
     await p.waitForFunction((n: number) => document.querySelector('#tabs')!.textContent!.includes(n ? `Review (${n})` : 'ReviewSets'), before - 1);
+    // Quick check of the names nobody has looked at
+    await heading(p, 'Quick check'); await p.locator('.crops img').first().waitFor(); await snap(p, '4b-quick');
+    await p.getByRole('button', { name: /^Confirm \d+ piece/ }).first().click(); await p.getByRole('heading', { name: 'Quick check' }).waitFor({ state: 'detached' });
     // Sets, set page, find
     await p.getByRole('link', { name: 'Sets' }).click();
     await p.getByText('Small Red House').waitFor(); await snap(p, '5-sets');
