@@ -235,4 +235,5 @@ can't be seen by any scanner.
   60%, so spread pieces out. The Colab notebook trains longer on more photos. The score cut-off was not tuned on the test photos.
 - **Each chosen photo becomes its own section.** Photos that overlap would count pieces twice.
 - **One view per piece** is sent to Brickognize, though it accepts several.
+- **Some pieces are sent to Brickognize twice**, the second time turned, when the first name is under 90% or doubtful. See `ACCURACY.md`.
 - The score limits for "certain" and "probably not LEGO" (`src/identify.ts`) are guesses until the owner has marked real results.

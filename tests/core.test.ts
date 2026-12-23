@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { readPartsCsv, parseCsv, writePartsCsv } from '../src/csv.ts';
 import { Data, type RawData } from '../src/data.ts';
 import { apply, invert, linkShots, mergeBoxes, placeShots, tiles, type Link, type Points, type Pose } from '../src/geometry.ts';
-import { interpret } from '../src/identify.ts';
+import { combine, interpret } from '../src/identify.ts';
 import { choosePieces, completion, addOwned, toNeeds, type Owned } from '../src/match.ts';
 import { cleanDesign, cleanSection, mergeSection, typedPiece, type Section } from '../src/store.ts';
 
@@ -47,6 +47,12 @@ test('Brickognize answers: translation, impossible colours, old and new gray', (
   assert.equal(gray.color, 71); assert.equal(gray.status, 'review');
   assert.equal(interpret(d, { items: [] }).status, 'not-lego');
   assert.equal(interpret(d, null).status, 'not-lego');
+  const say = (...items: [string, number][]) => ({ items: items.map(([id, score]) => ({ id, score })), colors: [{ id: '7', score: .9 }] });
+  assert.equal(interpret(d, say(['3001', .85], ['3002', .8])).status, 'review'); // too close to call
+  assert.equal(interpret(d, say(['3001', .85], ['3001pr1', .84])).status, 'ok'); // only a print of the same part
+  assert.equal(combine(d, say(['3001', .8]), say(['3001', .75])).status, 'ok');
+  assert.equal(combine(d, say(['3001', .99], ['3002', .5]), say(['3002', .6], ['3001', .5])).status, 'review'); // the looks disagree
+  assert.equal(combine(d, null, { items: 'junk' }).status, 'not-lego');
 });
 
 test('merge: newest piece wins both ways, deletions stick, hostile files are cleaned', () => {

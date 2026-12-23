@@ -25,7 +25,13 @@ On 240 bricks from photos kept out of training, with wooden floors, wrappers, ke
 |---|---|---|
 | Half pieces, shadows and patterns marked as pieces | Voting: a piece must be seen by most of the overlapping views that show it | Done |
 | Confident names were never shown to anyone | Review > Quick check: compare pictures with names, a group at a time | Done |
+| One doubtful picture decided a name | Second look: names under 90% are asked again with the picture turned, and the owner decides if the two disagree. Takes twice as long for those pieces | Done, gain not measured |
+| Two parts scored almost the same and one was accepted | If the best two are within 10 points, it goes to Review | Done, gain not measured |
+| The same wrong name could be accepted again and again | Once the owner corrects a name, that name always goes to Review | Done |
 | Trained on few photos, with soft shadows only | Three times as many photos, with clutter and harder shadows | Training |
-| Naming accuracy unknown | Scan 50 or more pieces and use Quick check. The corrections show which kinds go wrong | Needs the owner |
+| Naming accuracy unknown | Review now shows a running score of right part names, colours not included. It means something from about 50 checked pieces | Needs the owner |
 | The owner's floor was never seen in training | Add photos of the empty floor to a `my-floors` folder in the Colab notebook | Needs the owner |
 | Training here has no graphics card | Run `training/train.ipynb` on a free Colab GPU | Needs the owner |
+
+If the measured naming score is poor, the next step is our own second opinion: a small part recogniser trained on labelled brick photos.
+That is a much bigger job, needs a graphics card and a new photo source, and is only worth it once we know which parts go wrong.

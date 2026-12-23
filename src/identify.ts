@@ -5,7 +5,7 @@ import { allPieces, blobs, editPiece, findPiece, settings, type Guess, type Piec
 const URL_PREDICT = 'https://api.brickognize.com/predict/parts/?predict_color=true&min_similarity_items=0.2&top_k_items=5';
 // ponytail: starting points, not measured. Tune once the owner has marked some pieces right or wrong.
 // Brickognize leaves out anything under 0.5 unless asked, so the address above asks for more.
-const SURE = 0.7, NOT_LEGO = 0.3, SURE_COLOR = 0.3;
+const SURE = 0.7, NOT_LEGO = 0.3, SURE_COLOR = 0.3, NO_SECOND_LOOK = 0.9, TOO_CLOSE = 0.1;
 /** Old and new versions of the same colour (Rebrickable ids): light gray, dark gray, brown. */
 const MODERN = new Map([[7, 71], [8, 72], [6, 70]]);
 
@@ -21,7 +21,28 @@ export function interpret(data: Data, answer: any): Result {
   const top = guesses[0];
   if (!top || top.score < NOT_LEGO) return { part: '', color: -1, confidence: top?.score ?? 0, guesses, status: 'not-lego' };
   const { color, unsure } = pickColor(data, top.part, Array.isArray(answer.colors) ? answer.colors : []);
+  const rival = guesses.find(g => data.canon(g.part) !== data.canon(top.part)); // another print of the same part is no rival
+  if (rival && top.score - rival.score < TOO_CLOSE) return { part: top.part, color, confidence: Math.min(top.score, 0.999), guesses, status: 'review' };
   return { part: top.part, color, confidence: Math.min(top.score, 0.999), /* 1 means the owner checked it */ guesses, status: top.score < SURE || unsure ? 'review' : 'ok' };
+}
+
+/** Two looks at one piece: scores are averaged, counting 0 for a name only one look gave. If the looks disagree, the owner decides. */
+export function combine(data: Data, a: any, b: any): Result {
+  const each = (key: string, x: any): any[] => Array.isArray(x?.[key]) ? x[key].filter((i: any) => i && typeof i.score === 'number') : [];
+  const mean = (key: string) => [...Map.groupBy([...each(key, a), ...each(key, b)], i => String(i.id)).values()].map(l => ({ ...l[0], score: l.reduce((t, i) => t + i.score, 0) / 2 }));
+  const both = interpret(data, { items: mean('items'), colors: mean('colors') }), [x, y] = [interpret(data, a), interpret(data, b)];
+  return both.status === 'ok' && (data.canon(x.part) !== data.canon(y.part) || x.color !== y.color) ? { ...both, status: 'review' } : both;
+}
+
+/** Every piece the owner has checked, and whether Brickognize's first name for it was right. Colours aren't compared. */
+export const checked = (data: Data) => allPieces().filter(({ p }) => p.confidence === 1 && p.guesses.length && p.status === 'ok')
+  .map(({ p }) => ({ said: data.canon(p.guesses[0].part), right: data.canon(p.guesses[0].part) === data.canon(p.part) }));
+
+/** The same picture turned a quarter, which is a fresh look for an image recogniser. */
+async function turned(crop: Blob): Promise<Blob> {
+  const img = await createImageBitmap(crop), c = new OffscreenCanvas(img.height, img.width), g = c.getContext('2d')!;
+  g.translate(img.height, 0); g.rotate(Math.PI / 2); g.drawImage(img, 0, 0); img.close();
+  return c.convertToBlob({ type: 'image/jpeg', quality: 0.9 });
 }
 
 export function pickColor(data: Data, part: string, raw: any[]): { color: number; unsure: boolean } {
@@ -54,7 +75,7 @@ export async function runQueue(data: Data) {
     // One tab at a time, so two open windows don't double the rate.
     await navigator.locks.request('identify', async () => {
       let pause = 0;
-      const missing = new Set<string>();
+      const missing = new Set<string>(), firstLook = new Map<string, unknown>();
       for (let next; (next = waiting().find(({ p }) => !missing.has(p.id)));) {
         const { id } = next.p, crop = await blobs.get(`crop:${id}`);
         if (!crop) { missing.add(id); continue; } // scanned on another device, which holds the crop
@@ -63,21 +84,29 @@ export async function runQueue(data: Data) {
         let res: Response | null = null, answer: unknown;
         try {
           const form = new FormData();
-          form.append('query_image', crop, 'piece.jpg');
+          form.append('query_image', firstLook.has(id) ? await turned(crop) : crop, 'piece.jpg');
           res = await fetch(URL_PREDICT, { method: 'POST', body: form, signal: AbortSignal.timeout(60_000) });
           if (res.ok) answer = await res.json();
         } catch { res = null; }
         if (res?.ok) {
           pause = 0;
           // The owner may have corrected or removed it while we waited.
-          if (findPiece(id)?.p.status === 'queued') await editPiece(id, interpret(data, answer));
+          if (findPiece(id)?.p.status === 'queued') {
+            const first = firstLook.get(id), result = first ? combine(data, first, answer) : interpret(data, answer);
+            if (!first && answer && (result.confidence < NO_SECOND_LOOK || result.status !== 'ok')) firstLook.set(id, answer); // still queued, so it comes round again
+            else {
+              // A name the owner has had to correct before is never accepted without them.
+              const wrongBefore = checked(data).some(c => !c.right && c.said === data.canon(result.part));
+              await editPiece(id, result.status === 'ok' && wrongBefore ? { ...result, status: 'review' } : result);
+            }
+          }
           await sleep(Math.max(0, 1000 - (Date.now() - started)));
         } else if (!res || res.status === 429 || res.status >= 500) {
           pause = Math.min(300_000, Math.max(2 * pause, 5000, 1000 * (Number(res?.headers.get('retry-after')) || 0)));
           set('waiting', `${navigator.onLine ? 'Brickognize is busy or unreachable' : 'No connection'}. Trying again in ${Math.round(pause / 1000)} seconds.`);
           await sleep(pause);
         } else { // it refused this picture, and would again
-          await editPiece(id, { status: 'review', guesses: [] });
+          await editPiece(id, firstLook.has(id) ? { ...interpret(data, firstLook.get(id)), status: 'review' } : { status: 'review', guesses: [] });
           await sleep(1000);
         }
       }

@@ -1,6 +1,6 @@
 /** Collection, section, part search and Review pages. */
 import { askAndRun } from './scan.ts';
-import { queue, waiting } from './identify.ts';
+import { checked, queue, waiting } from './identify.ts';
 import { viewer, type Shape } from './picture.ts';
 import { addTyped, allPieces, blobs, deleteSection, editPiece, editPieces, isCounted, livePieces, liveSections, saveSection, sections, stamp, type Guess, type Piece, type Section } from './store.ts';
 import { app, attempt, blobUrl, colorSelect, confirmDialog, dialog, go, h, live, onLeave, pieceImage, swatch, toast } from './ui.ts';
@@ -12,7 +12,7 @@ export function queueBar(): HTMLElement {
   const draw = () => {
     const n = waiting().length;
     el.replaceChildren(...!n ? [] : [h('div', { class: 'banner' },
-      queue.state === 'needs-ok' ? `${plural(n, 'piece')} waiting to be identified.` : queue.message || `Identifying: ${plural(n, 'piece')} to go, about ${plural(Math.ceil(n / 50), 'minute')}. You can keep browsing.`,
+      queue.state === 'needs-ok' ? `${plural(n, 'piece')} waiting to be identified.` : queue.message || `Identifying: ${plural(n, 'piece')} to go, about ${plural(Math.ceil(n / 30), 'minute')}. You can keep browsing.`,
       queue.state === 'needs-ok' && h('button', { onclick: attempt(askAndRun) }, 'Identify now'))]);
   };
   draw();
@@ -184,6 +184,12 @@ export function showPage(part: string, color: number): HTMLElement {
 
 export const toReview = () => allPieces().filter(({ p }) => p.status === 'review').sort((a, b) => a.p.confidence - b.p.confidence);
 
+/** How often the names have been right so far, measured on what the owner has checked. */
+function score(): HTMLElement | false {
+  const all = app.data ? checked(app.data) : [], right = all.filter(c => c.right).length;
+  return all.length > 0 && h('p', {}, `Naming so far: ${right} of ${plural(all.length, 'checked piece')} had the right part name first time${all.length >= 50 ? ` (${(100 * right / all.length).toFixed(1)}%)` : '. Check 50 or more for a fair percentage'}.`);
+}
+
 /** Names the app was sure of but nobody has looked at, grouped so a whole group takes one glance. Checked pieces have confidence 1. */
 function quickCheck(): HTMLElement | false {
   const data = app.data, todo = allPieces().filter(({ p }) => p.status === 'ok' && p.guesses.length && p.confidence < 1);
@@ -215,7 +221,7 @@ export function reviewPage(): HTMLElement {
   rest.append(live(() => {
     draw();
     const not = allPieces().filter(({ p }) => p.status === 'not-lego'), sure = allPieces().filter(({ p }) => p.status === 'ok' && p.guesses.length).length;
-    return [h('p', { class: 'note' }, `${plural(sure, 'piece')} identified with confidence. Open a section to change any of them.`), quickCheck(),
+    return [h('p', { class: 'note' }, `${plural(sure, 'piece')} identified with confidence. Open a section to change any of them.`), score(), quickCheck(),
       not.length > 0 && h('section', {}, h('h2', {}, 'Probably not LEGO'), h('ul', { class: 'list' }, not.slice(0, 100).map(({ s, p }) => h('li', {}, h('button', { class: 'item', onclick: () => editDialog(s, p) }, pieceImage(s, p, 'thumb'), h('span', { class: 'grow' }, `In ${s.name}`))))))];
   }));
   page.append(h('h1', {}, 'Review'), count, editor, rest);
