@@ -1,6 +1,7 @@
 /** Sends one piece at a time to Brickognize. Pieces marked "queued" are the queue, so it survives closing the app. */
 import type { Data } from './data.ts';
 import { allPieces, blobs, editPiece, findPiece, settings, type Guess, type Piece } from './store.ts';
+import { vision } from './vision.ts';
 
 const URL_PREDICT = 'https://api.brickognize.com/predict/parts/?predict_color=true&min_similarity_items=0.2&top_k_items=5';
 // ponytail: starting points, not measured. Tune once the owner has marked some pieces right or wrong.
@@ -11,13 +12,29 @@ const MODERN = new Map([[7, 71], [8, 72], [6, 70]]);
 
 type Result = Pick<Piece, 'part' | 'color' | 'confidence' | 'guesses' | 'status'>;
 
-/** Turns Brickognize's answer (BrickLink numbers) into ours (Rebrickable numbers). */
-export function interpret(data: Data, answer: any): Result {
+/** How likely each part is, from our own recogniser. It only knows some parts, so a missing part means "no idea", not "no". */
+export type Own = Record<string, number> | null;
+
+/**
+ * Weighs Brickognize's guesses against our own. The surer ours is, the more it counts, up to half. Guesses for parts ours has
+ * never learned are left alone. So two that agree stay high, and two that disagree both drop and go to Review.
+ */
+function weigh(data: Data, guesses: Guess[], own: Own): Guess[] {
+  if (!own) return guesses;
+  const mine = new Map<string, number>();
+  for (const [p, c] of Object.entries(own)) mine.set(data.canon(p), (mine.get(data.canon(p)) ?? 0) + c);
+  const w = Math.max(...mine.values()) / 2, listed = new Set(guesses.map(g => data.canon(g.part)));
+  return [...guesses.map(g => { const c = mine.get(data.canon(g.part)); return c === undefined ? g : { ...g, score: (1 - w) * g.score + w * c }; }),
+    ...[...mine].filter(([p, c]) => c > 0.1 && !listed.has(p)).map(([part, c]): Guess => ({ part, name: data.partName(part), score: w * c }))].sort((a, b) => b.score - a.score).slice(0, 5);
+}
+
+/** Turns Brickognize's answer (BrickLink numbers) into ours (Rebrickable numbers), checked against our own recogniser. */
+export function interpret(data: Data, answer: any, own: Own = null): Result {
   const items: any[] = Array.isArray(answer?.items) ? answer.items.filter((i: any) => typeof i?.id === 'string' && typeof i.score === 'number') : [];
-  const guesses = items.sort((a, b) => b.score - a.score).slice(0, 5).map((i): Guess => ({
+  const guesses = weigh(data, items.sort((a, b) => b.score - a.score).slice(0, 5).map((i): Guess => ({
     part: data.partFromBrickLink(i.id), name: String(i.name ?? '').slice(0, 200), score: i.score,
     ...typeof i.img_url === 'string' && i.img_url.startsWith('https://') && { img: i.img_url },
-  }));
+  })), own);
   const top = guesses[0];
   if (!top || top.score < NOT_LEGO) return { part: '', color: -1, confidence: top?.score ?? 0, guesses, status: 'not-lego' };
   const { color, unsure } = pickColor(data, top.part, Array.isArray(answer.colors) ? answer.colors : []);
@@ -27,14 +44,14 @@ export function interpret(data: Data, answer: any): Result {
 }
 
 /** Two looks at one piece: scores are averaged, counting 0 for a name only one look gave. If the looks disagree, the owner decides. */
-export function combine(data: Data, a: any, b: any): Result {
+export function combine(data: Data, a: any, b: any, own: Own = null): Result {
   const each = (key: string, x: any): any[] => Array.isArray(x?.[key]) ? x[key].filter((i: any) => i && typeof i.score === 'number') : [];
   const mean = (key: string) => [...Map.groupBy([...each(key, a), ...each(key, b)], i => String(i.id)).values()].map(l => ({ ...l[0], score: l.reduce((t, i) => t + i.score, 0) / 2 }));
-  const both = interpret(data, { items: mean('items'), colors: mean('colors') }), [x, y] = [interpret(data, a), interpret(data, b)];
+  const both = interpret(data, { items: mean('items'), colors: mean('colors') }, own), [x, y] = [interpret(data, a, own), interpret(data, b, own)];
   return both.status === 'ok' && (data.canon(x.part) !== data.canon(y.part) || x.color !== y.color) ? { ...both, status: 'review' } : both;
 }
 
-/** Every piece the owner has checked, and whether Brickognize's first name for it was right. Colours aren't compared. */
+/** Every piece the owner has checked, and whether the first name for it was right. Colours aren't compared. */
 export const checked = (data: Data) => allPieces().filter(({ p }) => p.confidence === 1 && p.guesses.length && p.status === 'ok')
   .map(({ p }) => ({ said: data.canon(p.guesses[0].part), right: data.canon(p.guesses[0].part) === data.canon(p.part) }));
 
@@ -75,7 +92,7 @@ export async function runQueue(data: Data) {
     // One tab at a time, so two open windows don't double the rate.
     await navigator.locks.request('identify', async () => {
       let pause = 0;
-      const missing = new Set<string>(), firstLook = new Map<string, unknown>();
+      const missing = new Set<string>(), firstLook = new Map<string, unknown>(), owns = new Map<string, Own>();
       for (let next; (next = waiting().find(({ p }) => !missing.has(p.id)));) {
         const { id } = next.p, crop = await blobs.get(`crop:${id}`);
         if (!crop) { missing.add(id); continue; } // scanned on another device, which holds the crop
@@ -92,7 +109,8 @@ export async function runQueue(data: Data) {
           pause = 0;
           // The owner may have corrected or removed it while we waited.
           if (findPiece(id)?.p.status === 'queued') {
-            const first = firstLook.get(id), result = first ? combine(data, first, answer) : interpret(data, answer);
+            if (!owns.has(id)) owns.set(id, await vision('name', { crop }).catch(() => null));
+            const own = owns.get(id), first = firstLook.get(id), result = first ? combine(data, first, answer, own) : interpret(data, answer, own);
             if (!first && answer && (result.confidence < NO_SECOND_LOOK || result.status !== 'ok')) firstLook.set(id, answer); // still queued, so it comes round again
             else {
               // A name the owner has had to correct before is never accepted without them.
@@ -106,7 +124,7 @@ export async function runQueue(data: Data) {
           set('waiting', `${navigator.onLine ? 'Brickognize is busy or unreachable' : 'No connection'}. Trying again in ${Math.round(pause / 1000)} seconds.`);
           await sleep(pause);
         } else { // it refused this picture, and would again
-          await editPiece(id, firstLook.has(id) ? { ...interpret(data, firstLook.get(id)), status: 'review' } : { status: 'review', guesses: [] });
+          await editPiece(id, firstLook.has(id) ? { ...interpret(data, firstLook.get(id), owns.get(id)), status: 'review' } : { status: 'review', guesses: [] });
           await sleep(1000);
         }
       }

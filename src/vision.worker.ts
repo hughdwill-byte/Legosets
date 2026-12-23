@@ -32,16 +32,20 @@ function withMats<T>(fn: (keep: <M>(m: M) => M) => T): T {
 
 // --- Finding pieces ---
 
-let session: Promise<ort.InferenceSession | null> | undefined;
-/** The trained detector, or null while there isn't one. Asks again next time if it couldn't be fetched. */
-const detector = () => session ??= (async () => {
-  const res = await fetch(new URL('models/detector.onnx', self.location.origin + base)).catch(() => null);
-  if (!res?.ok || res.headers.get('content-type')?.includes('html')) { session = undefined; return null; }
+const sessions = new Map<string, Promise<ort.InferenceSession | null>>();
+const modelFile = async (name: string) => {
+  const res = await fetch(new URL(`models/${name}`, self.location.origin + base)).catch(() => null);
+  return res?.ok && !res.headers.get('content-type')?.includes('html') ? res : null;
+};
+/** A trained model, or null while there isn't one. Asks again next time if it couldn't be fetched. */
+const load = (name: string) => sessions.get(name) ?? sessions.set(name, (async () => {
+  const res = await modelFile(name);
+  if (!res) { sessions.delete(name); return null; }
   ort.env.wasm.numThreads = 1; // GitHub Pages can't send the headers that threads need
   ort.env.wasm.wasmPaths = { wasm: ortWasm };
   return ort.InferenceSession.create(new Uint8Array(await res.arrayBuffer()));
-})();
-let base = '/';
+})()).get(name)!;
+let base = '/', partNames: Promise<string[] | null> | undefined;
 
 async function detectWithModel(model: ort.InferenceSession, img: ImageBitmap, sweep: boolean, progress: (p: number) => void): Promise<Found[]> {
   const scale = sweep ? 1 : Math.min(1, PHOTO_SIDE / Math.max(img.width, img.height));
@@ -151,7 +155,7 @@ const api = {
   setup(p: { base: string }) { base = p.base; },
 
   async detect({ img, joined }: { img: ImageBitmap; joined?: [number, Pose][] }, progress: (p: number) => void): Promise<Detection> {
-    const [model] = await Promise.all([detector(), loadCv()]);
+    const [model] = await Promise.all([load('detector.onnx'), loadCv()]);
     const found = readingOrder(model ? await detectWithModel(model, img, !!joined, progress) : detectBasic(img))
       // In a joined sweep, a "piece" centred where no shot reached is only the edge of the filled-in corner.
       .filter(({ box }) => !joined || joined.some(([i, pose]) => {
@@ -166,6 +170,26 @@ const api = {
       crowded: found.length >= 5 && area(box) > 6 * usual,
     }));
     return { engine: model ? 'model' : 'basic', pieces };
+  },
+
+  /** Our own recogniser: how likely each part it knows is, averaged over four quarter turns. Null if it isn't there. */
+  async name({ crop }: { crop: Blob }): Promise<Record<string, number> | null> {
+    const [model, parts] = await Promise.all([load('names.onnx'), partNames ??= modelFile('names.json').then(r => r?.json() ?? null)]);
+    if (!model || !parts) { partNames = undefined; return null; }
+    const S = 192, img = await createImageBitmap(crop), k = S / Math.max(img.width, img.height), w = img.width * k, h = img.height * k, x = (S - w) / 2, y = (S - h) / 2;
+    const { g } = canvas(S, S), input = new Float32Array(4 * 3 * S * S);
+    // Fill the rest of the square with the picture's own edge, as in training.
+    if (x > 0) { g.drawImage(img, 0, 0, 1, img.height, 0, y, x + 1, h); g.drawImage(img, img.width - 1, 0, 1, img.height, x + w - 1, y, x + 1, h); }
+    if (y > 0) { g.drawImage(img, 0, 0, img.width, 1, x, 0, w, y + 1); g.drawImage(img, 0, img.height - 1, img.width, 1, x, y + h - 1, w, y + 1); }
+    g.drawImage(img, x, y, w, h); img.close();
+    const { data } = g.getImageData(0, 0, S, S);
+    for (let v = 0; v < S; v++) for (let u = 0; u < S; u++) for (let c = 0; c < 3; c++) {
+      const value = data[4 * (v * S + u) + c] / 255;
+      [[u, v], [S - 1 - v, u], [S - 1 - u, S - 1 - v], [v, S - 1 - u]].forEach(([a, b], turn) => { input[((turn * 3 + c) * S + b) * S + a] = value; });
+    }
+    const chance = (await model.run({ picture: new ort.Tensor('float32', input, [4, 3, S, S]) })).chance.data as Float32Array, n = parts.length;
+    if (chance.length !== 4 * n) return null; // the two files don't belong together
+    return Object.fromEntries(parts.map((p: string, i: number) => [p, (chance[i] + chance[n + i] + chance[2 * n + i] + chance[3 * n + i]) / 4]));
   },
 
   async outline({ img, box }: { img: ImageBitmap; box: Box }) { await loadCv(); return outline(img, box); },

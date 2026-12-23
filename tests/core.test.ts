@@ -52,6 +52,10 @@ test('Brickognize answers: translation, impossible colours, old and new gray', (
   assert.equal(interpret(d, say(['3001', .85], ['3001pr1', .84])).status, 'ok'); // only a print of the same part
   assert.equal(combine(d, say(['3001', .8]), say(['3001', .75])).status, 'ok');
   assert.equal(combine(d, say(['3001', .99], ['3002', .5]), say(['3002', .6], ['3001', .5])).status, 'review'); // the looks disagree
+  const twin = say(['3001', .8], ['3002', .78]); // Brickognize can't tell these two apart; ours can
+  assert.deepEqual((({ part, status }) => [part, status])(interpret(d, twin, { 3001: .02, 3002: .97 })), ['3002', 'ok']);
+  assert.equal(interpret(d, say(['3001', .95]), { 3001: .02, 3002: .97 }).status, 'review'); // they disagree
+  assert.equal(interpret(d, say(['999', .95]), { 3001: .02, 3002: .97 }).part, '999'); // a part ours never learned
   assert.equal(combine(d, null, { items: 'junk' }).status, 'not-lego');
 });
 
