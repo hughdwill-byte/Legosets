@@ -31,7 +31,8 @@ async function checkScan(page: HTMLElement, source: Blob, o: { id?: string; name
   page.replaceChildren(h('h1', {}, 'Looking for pieces'), h('p', {}, o.of || 'This can take a minute.'), bar);
   const { blob, img } = await toPicture(source), { width, height } = img;
   const scale = o.joined ? width / o.joined.width : 1; // only differs if the picture had to shrink
-  const { engine, pieces: found } = await vision('detect', { img, sweep: !!o.joined }, p => { bar.value = p; });
+  const joined = o.joined?.toPicture.map(([i, p]): [number, Pose] => [i, compose([scale, 0, 0, 0], p)]);
+  const { engine, pieces: found } = await vision('detect', { img, joined }, p => { bar.value = p; });
   let pieces = found.map(f => ({ ...f, id: newId() })), drawing = false;
 
   const view = viewer({
@@ -74,7 +75,6 @@ async function checkScan(page: HTMLElement, source: Blob, o: { id?: string; name
 
   async function save() {
     const now = Date.now(), id = o.id ?? newId();
-    const joined = o.joined?.toPicture.map(([i, p]): [number, Pose] => [i, compose([scale, 0, 0, 0], p)]);
     const crops = await vision('crops', { img, boxes: pieces.map(p => p.outline.length > 2 ? boundsOf(p.outline) : p.box), joined });
     await Promise.all(crops.map((c, i) => blobs.put(`crop:${pieces[i].id}`, c)));
     await fillSection(id, name.value.trim() || 'Scan', { file: `${id}-${stamp()}`, width, height }, blob, pieces.map((p: FoundPiece & { id: string }): Piece => ({

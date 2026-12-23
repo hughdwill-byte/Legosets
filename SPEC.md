@@ -222,6 +222,17 @@ can't be seen by any scanner.
 - **The detector is a small RetinaNet on MobileNetV3** from torchvision (BSD), not RF-DETR or YOLOX. It is already installed on Colab,
   is under GitHub's 25 MB web upload limit, and could be tested here.
 - **The training photos come as `photos/<number of bricks>/`**, beside computer-made `renders/`, which are left out.
+- **First trained detector** (`public/models/detector.onnx`): one hour on an ordinary processor, 675 photos of 1 to 7 bricks plus
+  invented crowded floors. Measured on `test-photos/` with `npm run eval`:
+
+  | Background | Bricks | Found | False extras | Target |
+  |---|---|---|---|---|
+  | Plain | 125 | 98% | 10 | met |
+  | Paper | 127 | 96% | 14 | missed by 2 extras (limit 12) |
+  | Carpet or fabric | 165 | 98% | 13 | met |
+
+  Both sets of photos come from the same collection, so expect lower scores on other floors. On invented crowded floors it found only
+  60%, so spread pieces out. The Colab notebook trains longer on more photos. The score cut-off was not tuned on the test photos.
 - **Each chosen photo becomes its own section.** Photos that overlap would count pieces twice.
 - **One view per piece** is sent to Brickognize, though it accepts several.
 - The score limits for "certain" and "probably not LEGO" (`src/identify.ts`) are guesses until the owner has marked real results.

@@ -68,7 +68,7 @@ async function detectWithModel(model: ort.InferenceSession, img: ImageBitmap, sw
   return mergeBoxes(found);
 }
 
-/** Stand-in until the detector is trained: whatever differs from the background. */
+/** Fallback while the detector cannot be loaded: whatever differs from the background. */
 function detectBasic(img: ImageBitmap): Found[] {
   const s = Math.min(1, 1024 / Math.max(img.width, img.height)), w = Math.round(img.width * s), h = Math.round(img.height * s);
   const rgba = pixels(img, w, h, 0, 0, img.width, img.height).data, data = new Uint8Array(w * h * 3);
@@ -152,9 +152,14 @@ export interface Joined { blob: Blob; width: number; height: number; missing: nu
 const api = {
   setup(p: { base: string }) { base = p.base; },
 
-  async detect({ img, sweep }: { img: ImageBitmap; sweep: boolean }, progress: (p: number) => void): Promise<Detection> {
+  async detect({ img, joined }: { img: ImageBitmap; joined?: [number, Pose][] }, progress: (p: number) => void): Promise<Detection> {
     const [model] = await Promise.all([detector(), loadCv()]);
-    const found = readingOrder(model ? await detectWithModel(model, img, sweep, progress) : detectBasic(img));
+    const found = readingOrder(model ? await detectWithModel(model, img, !!joined, progress) : detectBasic(img))
+      // In a joined sweep, a "piece" centred where no shot reached is only the edge of the filled-in corner.
+      .filter(({ box }) => !joined || joined.some(([i, pose]) => {
+        const [x, y] = apply(invert(pose), (box[0] + box[2]) / 2, (box[1] + box[3]) / 2);
+        return x >= 0 && y >= 0 && x <= shots[i].w && y <= shots[i].h;
+      }));
     const sizes = found.map(f => area(f.box)).sort((a, b) => a - b), usual = sizes[sizes.length >> 1] ?? 0;
     const edge = Math.max(img.width, img.height) * 0.003;
     const pieces = found.map(({ box }): FoundPiece => ({

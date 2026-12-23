@@ -166,7 +166,8 @@ export function tiles(width: number, height: number, size = 640): Box[] {
 export function mergeBoxes(found: (Found & { sliced: boolean })[]): Found[] {
   const kept: Found[] = [];
   for (const f of [...found].sort((a, b) => Number(a.sliced) - Number(b.sliced) || b.score - a.score)) {
-    if (!kept.some(k => overlap(k.box, f.box) > 0.6 * Math.min(area(k.box), area(f.box)))) kept.push({ box: f.box, score: f.score });
+    // A sliver's box is often a bit off, and its whole piece shows in the next tile, so less overlap is enough to drop it.
+    if (!kept.some(k => overlap(k.box, f.box) > (f.sliced ? 0.3 : 0.6) * Math.min(area(k.box), area(f.box)))) kept.push({ box: f.box, score: f.score });
   }
   return kept;
 }

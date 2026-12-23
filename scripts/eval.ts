@@ -18,7 +18,7 @@ await Promise.all(workers.map(async p => {
     const r = await p.evaluate(async (path: string) => {
       const { vision } = await import(/* @vite-ignore */ '/src/vision.ts' as string);
       const img = await createImageBitmap(await (await fetch(path)).blob());
-      const d = await vision('detect', { img, sweep: false });
+      const d = await vision('detect', { img });
       return { engine: d.engine, boxes: d.pieces.map((p: any) => p.box), shaped: d.pieces.filter((p: any) => p.outline.length > 4).length };
     }, `/test-photos/${n}`);
     engine = r.engine; found[n] = r.boxes;
