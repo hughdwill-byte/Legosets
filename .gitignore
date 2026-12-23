@@ -1,0 +1,8 @@
+node_modules/
+dist/
+public/data/
+reference/csv/
+.cache/
+stitched.jpg
+__pycache__/
+my-floor-photos/

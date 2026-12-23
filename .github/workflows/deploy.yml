@@ -1,0 +1,40 @@
+name: Build and deploy
+on:
+  push: { branches: [main] }
+  schedule: [{ cron: '23 4 * * 1' }]
+  workflow_dispatch:
+permissions: { contents: read, pages: write, id-token: write }
+concurrency: { group: pages, cancel-in-progress: false }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm test
+      - run: npm run data # fails, and so deploys nothing, if there are too few sets
+        env: { REBRICKABLE_KEY: '${{ secrets.REBRICKABLE_KEY }}' }
+      - run: npm run build
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: dist }
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: { name: github-pages, url: '${{ steps.pages.outputs.page_url }}' }
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v4
+  # Prints found, missed and false extras per background. Doesn't hold up the site.
+  finder-test:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm i -g playwright && playwright install --with-deps chromium
+      - run: NODE_PATH=$(npm root -g) npm run eval
