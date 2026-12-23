@@ -37,7 +37,7 @@ On 240 bricks from photos kept out of training, with wooden floors, wrappers, ke
 ## Our own part recogniser
 
 A second opinion on every name, running on the phone. It knows 746 parts, which make up about 90% of the pieces in sets, and learned from
-about 155,000 pictures: 40,000 real photos and 115,000 computer-made ones. Where it disagrees with Brickognize, the score drops and the piece
+about 184,000 pictures: 66,000 real photos and 117,000 computer-made ones. Where it disagrees with Brickognize, the score drops and the piece
 goes to Review.
 
 Measured on university photos kept out of training, one piece per photo. **These are not photos of the owner's floor, and this is not the
@@ -48,6 +48,10 @@ score of the whole app**, which also uses Brickognize.
 | Taken on another occasion than the training photos (8,560 photos, 77 parts) | 74% | 97% (sure on 36% of them) |
 | Later on the same occasion (3,000 photos) | 92% | 99.7% (sure on 72%) |
 | Parts it only knew from computer-made pictures (1,770 photos, 20 parts) | 70% | 94% (sure on 47%) |
+
+**The version in the app had one more round of training after these scores**, this time on the test photos too, so it knows more kinds of light.
+That leaves no unseen real photos to score it on. On 6,000 computer-made pictures that neither version had seen, it named 86.0% right, against
+85.7% before, and both were 99% right when sure.
 
 The first row is the fairest guide. It looks at each piece turned four ways there, as in the app, and once in the other rows. Its first
 version scored 54% on that row. Many of the mistakes are between near twins, such as a 2 x 2 tile and the same tile with a stud, seen from below.
