@@ -92,10 +92,15 @@ test('shots land where they were taken, despite wrong matches and an unrelated s
   }
 });
 
-test('tiles cover everything, and a sliced box loses to the whole one', () => {
+test('tiles cover everything, and a piece needs votes from the tiles that show it', () => {
   const t = tiles(1600, 1200);
   for (let x = 0; x < 1600; x += 50) for (let y = 0; y < 1200; y += 50) assert.ok(t.some(b => x >= b[0] && x < b[2] && y >= b[1] && y < b[3]));
   assert.deepEqual(tiles(500, 400), [[0, 0, 640, 640]]);
-  const m = mergeBoxes([{ box: [0, 0, 50, 100], score: .99, sliced: true }, { box: [0, 0, 100, 100], score: .6, sliced: false }, { box: [200, 0, 300, 100], score: .7, sliced: false }, { box: [210, 88, 290, 112], score: .9, sliced: true }]);
-  assert.deepEqual(m.map(x => x.box), [[200, 0, 300, 100], [0, 0, 100, 100]]);
+  // Tiles 0 and 1 overlap from 320 to 640, and tile 2 is the whole picture. One piece seen whole by both, half a piece, and a shadow only tile 0 believes in.
+  const two = tiles(960, 640), m = mergeBoxes([
+    { box: [400, 100, 500, 200], score: .9, tile: 0 }, { box: [402, 100, 502, 200], score: .8, tile: 1 }, { box: [350, 400, 450, 440], score: .7, tile: 0 },
+    { box: [600, 300, 700, 360], score: .9, tile: 1 }, { box: [600, 300, 640, 360], score: .95, tile: 0 },
+    { box: [400, 100, 500, 200], score: .8, tile: 2 }, { box: [600, 300, 700, 360], score: .7, tile: 2 },
+  ], two, 960, 640);
+  assert.deepEqual(m.map(x => x.box).sort((a, b) => a[0] - b[0]), [[400, 100, 500, 200], [600, 300, 700, 360]]);
 });

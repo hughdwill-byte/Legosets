@@ -2,11 +2,11 @@
 import cvModule from '@techstark/opencv-js';
 import * as ort from 'onnxruntime-web/wasm';
 import ortWasm from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url';
-import { apply, area, boundsOf, invert, linkShots, mergeBoxes, overlap, placeShots, ransacSimilarity, readingOrder, tiles, type Box, type Found, type Link, type Points, type Pose } from './geometry.ts';
+import { apply, area, boundsOf, invert, linkShots, mergeBoxes, overlap, placeShots, ransacSimilarity, readingOrder, tiles, VOTE, type Box, type Found, type Link, type Points, type Pose } from './geometry.ts';
 import { segmentParts } from './vendor/brickscope-segment.js';
 
 const MAX_SIDE = 4096; // iPhones limit canvas size
-const TILE = 640, MIN_SCORE = 0.5;
+const TILE = 640;
 const PHOTO_SIDE = 1600; // photos are shrunk to this for the detector; sweeps are already at a known scale
 
 let cv: any;
@@ -46,9 +46,9 @@ let base = '/';
 async function detectWithModel(model: ort.InferenceSession, img: ImageBitmap, sweep: boolean, progress: (p: number) => void): Promise<Found[]> {
   const scale = sweep ? 1 : Math.min(1, PHOTO_SIDE / Math.max(img.width, img.height));
   const w = Math.round(img.width * scale), h = Math.round(img.height * scale);
-  const found: (Found & { sliced: boolean })[] = [], all = tiles(w, h, TILE);
+  const found: (Found & { tile: number })[] = [], all = tiles(w, h, TILE);
   for (const [n, t] of all.entries()) {
-    const side = t[2] - t[0], k = side / TILE;
+    const side = t[2] - t[0];
     const { data } = pixels(img, TILE, TILE, t[0] / scale, t[1] / scale, side / scale, side / scale);
     const input = new Float32Array(3 * TILE * TILE);
     for (let i = 0, N = TILE * TILE; i < N; i++) for (let c = 0; c < 3; c++) input[c * N + i] = data[4 * i + c] / 255;
@@ -56,16 +56,14 @@ async function detectWithModel(model: ort.InferenceSession, img: ImageBitmap, sw
     const logits = out.logits.data as Float32Array, boxes = out.pred_boxes.data as Float32Array;
     for (let i = 0; i < logits.length; i++) {
       const score = 1 / (1 + Math.exp(-logits[i]));
-      if (score < MIN_SCORE) continue;
+      if (score < VOTE.min) continue;
       const [cx, cy, bw, bh] = boxes.subarray(4 * i, 4 * i + 4);
       const b: Box = [cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2].map((v, j) => v * side + t[j % 2]) as Box;
-      const edge = 3 * k;
-      const sliced = b[0] < t[0] + edge && t[0] > 0 || b[1] < t[1] + edge && t[1] > 0 || b[2] > t[2] - edge && t[2] < w || b[3] > t[3] - edge && t[3] < h;
-      found.push({ score, sliced, box: [Math.max(0, b[0]) / scale, Math.max(0, b[1]) / scale, Math.min(w, b[2]) / scale, Math.min(h, b[3]) / scale] });
+      found.push({ score, tile: n, box: [Math.max(0, b[0]), Math.max(0, b[1]), Math.min(w, b[2]), Math.min(h, b[3])] });
     }
     progress((n + 1) / all.length);
   }
-  return mergeBoxes(found);
+  return mergeBoxes(found, all, w, h).map(f => ({ ...f, box: f.box.map(v => v / scale) as Box }));
 }
 
 /** Fallback while the detector cannot be loaded: whatever differs from the background. */

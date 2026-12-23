@@ -162,10 +162,24 @@ export function tiles(width: number, height: number, size = 640): Box[] {
   return out;
 }
 
-/** One box per piece. A piece sliced by a tile edge loses to the tile that shows all of it. */
-export function mergeBoxes(found: (Found & { sliced: boolean })[]): Found[] {
+// Tuned with 240 bricks in training-collection photos that were never trained on, not on test-photos/.
+export const VOTE = { min: 0.3, keep: 0.5, edge: 12 / 640 };
+
+/**
+ * One box per piece. Tiles overlap, so several of them show the same piece: its score is the average over every tile that shows
+ * all of it, counting 0 where it wasn't seen. A real piece is seen in most; a shadow, a pattern or half a piece usually in one.
+ */
+export function mergeBoxes(found: (Found & { tile: number })[], all: Box[], width: number, height: number): Found[] {
+  /** Whether a tile's edge cuts through the box. The picture's own edge doesn't count. */
+  const sliced = (b: Box, t: Box) => { const e = VOTE.edge * (t[2] - t[0]); return b[0] < t[0] + e && t[0] > 0 || b[1] < t[1] + e && t[1] > 0 || b[2] > t[2] - e && t[2] < width || b[3] > t[3] - e && t[3] < height; };
+  const seen: Found[][] = all.map(() => []);
+  for (const f of [...found].sort((a, b) => b.score - a.score)) if (!seen[f.tile].some(k => iou(k.box, f.box) > 0.5)) seen[f.tile].push({ box: f.box, score: f.score });
+  const voted = seen.flatMap((list, tile) => list.map(({ box, score }) => {
+    const votes = all.flatMap((t, i) => sliced(box, t) ? [] : [Math.max(0, ...seen[i].filter(o => iou(o.box, box) >= 0.5).map(o => o.score))]);
+    return { box, sliced: sliced(box, all[tile]), score: votes.length ? votes.reduce((a, b) => a + b) / votes.length : 0.6 * score }; // no tile shows all of it
+  })).filter(f => f.score >= VOTE.keep).sort((a, b) => Number(a.sliced) - Number(b.sliced) || b.score - a.score);
   const kept: Found[] = [];
-  for (const f of [...found].sort((a, b) => Number(a.sliced) - Number(b.sliced) || b.score - a.score)) {
+  for (const f of voted) {
     // A sliver's box is often a bit off, and its whole piece shows in the next tile, so less overlap is enough to drop it.
     if (!kept.some(k => overlap(k.box, f.box) > (f.sliced ? 0.3 : 0.6) * Math.min(area(k.box), area(f.box)))) kept.push({ box: f.box, score: f.score });
   }
