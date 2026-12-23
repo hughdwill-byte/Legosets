@@ -191,6 +191,8 @@ def main():
         return torch.cat(logits), torch.tensor(ys)
     random.shuffle(late); random.shuffle(days); fit = run(days[:1500])   # only the heat is fitted on these. Under familiar lamps it would come out far too sure of itself
     heat = min(np.arange(.4, 2.5, .05), key=lambda t: torch.nn.functional.cross_entropy(fit[0] / t, fit[1]).item())
+    if ALL and os.path.exists("names-heat.txt"): heat = float(open("names-heat.txt").read())   # it has now seen those photos, so use the heat from the last measured round
+    elif not ALL: open("names-heat.txt", "w").write(str(heat))
     for name, l, swap in (("Another session", days[1500:], False), ("Later in the same session", late[:3000], False), ("Another session, floors swapped, turned, dimmed and blurred", days[1500:], True),
                           *([("Parts learned from computer-made pictures only, on their real photos", random.sample(blind, min(len(blind), 2000)), False)] if blind else [])):
         g, y = run(l, swap); p = (g / heat).softmax(1); v, b = p.topk(5); ok = b[:, 0] == y; sure = v[:, 0] >= .9

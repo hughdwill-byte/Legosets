@@ -45,9 +45,9 @@ score of the whole app**, which also uses Brickognize.
 
 | Photos | Right first time | Right when at least 90% sure |
 |---|---|---|
-| Taken on another occasion than the training photos (8,560 photos, 77 parts) | 67% | 97% (sure on 23% of them) |
-| Later on the same occasion (3,000 photos) | 87% | 99.5% (sure on 61%) |
-| Parts it only knew from computer-made pictures (1,770 photos, 20 parts) | 68% | 94% (sure on 39%) |
+| Taken on another occasion than the training photos (8,560 photos, 77 parts) | 74% | 97% (sure on 36% of them) |
+| Later on the same occasion (3,000 photos) | 92% | 99.7% (sure on 72%) |
+| Parts it only knew from computer-made pictures (1,770 photos, 20 parts) | 70% | 94% (sure on 47%) |
 
 The first row is the fairest guide. It looks at each piece turned four ways there, as in the app, and once in the other rows. Its first
 version scored 54% on that row. Many of the mistakes are between near twins, such as a 2 x 2 tile and the same tile with a stud, seen from below.

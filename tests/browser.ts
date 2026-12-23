@@ -1,6 +1,6 @@
 /**
  * Drives the built app in Chromium. Brickognize and GitHub are faked, so nothing real is ever called.
- * Run `npm run build` first. Pass names to run only some parts: node tests/browser.ts photo mistakes sweep sync offline
+ * Run `npm run build` first. Pass names to run only some parts: node tests/browser.ts photo mistakes sweep sync names offline
  */
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -21,6 +21,8 @@ let asked = 0;
 async function fakes(context: any) {
   await context.route('**/data/sets.json', (r: any) => r.fulfill({ json: data }));
   await context.route('https://cdn.rebrickable.com/**', (r: any) => r.abort());
+  // The answers below don't match the bricks in the photo, so our own recogniser would rightly object. It has its own check, 'names'.
+  await context.route('**/models/names.onnx', (r: any) => r.fulfill({ status: 404 }));
   await context.route('https://api.brickognize.com/**', (r: any) => {
     const n = asked++;
     if (n === 1) return r.fulfill({ status: 429, headers: { 'retry-after': '1', 'access-control-allow-origin': '*' } });
@@ -187,6 +189,18 @@ const parts: Record<string, () => Promise<void>> = {
     // A deletion stays deleted.
     await b.getByRole('link', { name: /Typed in/ }).click(); await b.getByRole('button', { name: 'Delete' }).click(); await b.locator('dialog').getByRole('button', { name: 'Delete' }).click(); await heading(b, '0 pieces');
     await sync(b); await sync(a); await heading(a, '0 pieces'); await sync(b); await heading(b, '0 pieces');
+    await app.close();
+  },
+
+  async names() {
+    const app = await openApp(), { page: p } = app; await p.goto(app.url);
+    const own = await p.evaluate(async ([photo]: string[]) => {
+      const { vision } = await import('/src/vision.ts' as string);
+      return vision('name', { crop: new Blob([Uint8Array.from(atob(photo), c => c.charCodeAt(0))]) });
+    }, [readFileSync(PHOTO).toString('base64')]);
+    assert.ok(own, 'names.onnx and names.json should load and belong together');
+    assert.equal(Object.keys(own).length, JSON.parse(readFileSync('public/models/names.json', 'utf8')).length);
+    assert.ok(Math.abs(Object.values<number>(own).reduce((t, c) => t + c, 0) - 1) < 0.01);
     await app.close();
   },
 
