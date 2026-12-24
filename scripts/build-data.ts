@@ -23,6 +23,9 @@ const BASIC_COLORS: Record<number, number> = {
   322: 156, 323: 152, 330: 155, 378: 48, 379: 55, 484: 68, 1050: 220,
 };
 
+/** BrickLink part number -> Rebrickable part number, for common parts whose numbers have nothing in common. Seen in Brickognize's answers. */
+const BASIC_PARTS: Record<string, string> = { 4073: '6141', 30413: '43337', 553: '30367b', '6538c': '59443', 44: '32126', '4265c': '32123a' };
+
 async function download(name: string) {
   const path = `${CACHE}/${name}.csv.gz`;
   if (existsSync(path)) return;
@@ -98,7 +101,7 @@ const themes: string[] = [], themeIndex = new Map<string, number>();
 const theme = (id: string) => themeIndex.get(id) ?? (themeIndex.set(id, themes.push(themeName(id)) - 1), themes.length - 1);
 
 let colors: RawColor[] = [...rows('colors')].map(c => [Number(c.id), c.name, c.rgb, c.id in BASIC_COLORS ? [BASIC_COLORS[Number(c.id)]] : []]);
-const brickLink: Record<string, string> = {};
+const brickLink: Record<string, string> = Object.fromEntries(Object.entries(BASIC_PARTS).filter(([, p]) => index.has(canon(p))));
 const key = process.env.REBRICKABLE_KEY;
 if (key) {
   const found = new Map<number, number[]>();

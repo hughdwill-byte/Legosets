@@ -17,6 +17,7 @@ import cv2, numpy as np, torch, torchvision
 
 ZIP, MINUTES, FLOORS, TAGGED, CONVEYOR, ALL = sys.argv[1:7] + ["", "90", "", "", "", ""][len(sys.argv) - 1:]
 MINUTES = float(MINUTES)
+MISLABELLED = {"48933", "94161"}   # these photos show 64867 and 30044
 SIDE, KEEP, RENDERS, CONVEYORS = 192, 224, 80, 120     # picture side for the model; stored side; computer-made pictures per part from each collection
 cv2.setNumThreads(0)
 
@@ -123,7 +124,7 @@ class ForBrowser(torch.nn.Module):
 def main():
     random.seed(0); store = Store("names-cache")
     with zipfile.ZipFile(ZIP) as z: every = [n for n in z.namelist() if n.lower().endswith((".jpg", ".jpeg", ".png"))]
-    photos = sorted(n for n in every if n.startswith("photos/")); made = collections.defaultdict(list); part = lambda n: n.split("/")[1]
+    photos = sorted(n for n in every if n.startswith("photos/") and n.split("/")[1] not in MISLABELLED); made = collections.defaultdict(list); part = lambda n: n.split("/")[1]
     for n in sorted(every):
         if n.startswith("renders/"): made[part(n)].append(n)
     extra = ["conveyor/" + os.path.relpath(f, CONVEYOR) for d in sorted(glob.glob(f"{CONVEYOR}/*/")) for f in sorted(glob.glob(d + "*.jpeg"), key=lambda f: f[-8:])[:CONVEYORS]] if CONVEYOR else []

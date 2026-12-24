@@ -68,10 +68,11 @@ export class Data {
   /**
    * Our number for a BrickLink one. Prints (87079pb0937), pieces with something fitted (60592c05, a window with its glass) and
    * other spellings (2476 for 2476a) that the set data lacks become the plain piece, or they'd never count towards a set.
+   * One letter is never swapped for another: 6538a is ridged and 6538c is smooth.
    */
   partFromBrickLink(num: string): string {
     const n = this.brickLink.get(num) ?? num, plain = n.replace(/(old|p[a-z]{0,2}(?=\d)).*$/, ''), alone = plain.replace(/c\d+$/, ''), bare = alone.replace(/[a-z]$/, '');
-    return [n, plain, alone, bare, ...['a', 'b', 'c', 'd'].map(l => bare + l)].find(p => this.index.has(this.canon(p)) || this.excluded.has(p)) ?? n;
+    return [n, plain, alone, bare, ...alone === bare ? ['a', 'b', 'c', 'd'].map(l => bare + l) : []].find(p => this.index.has(this.canon(p)) || this.excluded.has(p)) ?? n;
   }
   colorFromBrickLink(id: number) { return this.brickLinkColors.get(id); }
 

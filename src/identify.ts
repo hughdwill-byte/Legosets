@@ -7,8 +7,8 @@ const URL_PREDICT = 'https://api.brickognize.com/predict/parts/?predict_color=tr
 // ponytail: the last three are still guesses, not measured.
 // Brickognize leaves out anything under 0.5 unless asked, so the address above asks for more.
 const SURE = 0.98, NOT_LEGO = 0.3, SURE_COLOR = 0.3;
-/** How much each clue counts. Fitted to Brickognize's real answers for 972 university photos, see ACCURACY.md; `training/fit_names.py` makes them. */
-const W = { score: 12.46, listed: -4.91, own: 0.727, unlearned: -3.0, known: 0.606, floor: 0.003, other: Math.exp(-5) };
+/** How much each clue counts. Fitted to Brickognize's real answers for 972 university photos, see ACCURACY.md. */
+const W = { score: 12.35, listed: -3.96, own: 0.589, unlearned: -2.36, color: 1.53, other: Math.exp(-5) };
 /** Old and new versions of the same colour (Rebrickable ids): light gray, dark gray, brown. */
 const MODERN = new Map([[7, 71], [8, 72], [6, 70]]);
 
@@ -21,14 +21,17 @@ export type Own = Record<string, number> | null;
  * Weighs Brickognize's guesses together with our own, and turns the scores into the chance that each name is right.
  * Two that agree end up near certain. If they disagree, no name does, so the piece goes to Review with the likely ones on offer.
  */
-function weigh(data: Data, guesses: Guess[], own: Own): Guess[] {
+function weigh(data: Data, guesses: Guess[], own: Own, colors: any[]): Guess[] {
   const mine = new Map<string, number>();
   for (const [n, c] of Object.entries(own ?? {})) { const p = data.canon(data.partFromBrickLink(n)); mine.set(p, (mine.get(p) ?? 0) + c); }
+  const seen = colors.map(c => ({ id: data.colorFromBrickLink(Number(c?.id)), score: Number(c?.score) || 0 })).filter(c => c.id !== undefined), light = seen.reduce((t, c) => t + c.score, 0);
+  /** How much of the colour seen is one this part was ever made in, 0 to 1. */
+  const possible = (p: string) => { const made = data.madeIn(p); return made.length && light ? seen.reduce((t, c) => t + (made.includes(c.id!) ? c.score : 0), 0) / light : 1; };
   const listed = new Set(guesses.map(g => data.canon(g.part)));
   const all = [...guesses, ...[...mine].sort((a, b) => b[1] - a[1]).slice(0, 5).filter(([p]) => !listed.has(p)).map(([part]): Guess => ({ part, name: data.partName(part), score: 0 }))]
     .map(g => {
       const p = data.canon(g.part), c = mine.get(p);
-      return { g, z: W.score * g.score + (g.score ? W.listed : 0) + (c === undefined ? W.unlearned + W.own * Math.log(1 + W.floor) : W.own * Math.log(c + W.floor)) + (data.index.has(p) ? W.known : 0) };
+      return { g, z: W.score * g.score + (g.score ? W.listed : 0) + (c === undefined ? W.unlearned : W.own * Math.log(c + 0.003)) + W.color * Math.log(possible(p) + 0.05) };
     });
   const top = Math.max(...all.map(a => a.z)), sum = all.reduce((t, a) => t + Math.exp(a.z - top), W.other);
   return all.map(({ g, z }) => ({ ...g, score: Math.exp(z - top) / sum })).sort((a, b) => b.score - a.score).slice(0, 5);
@@ -43,8 +46,11 @@ export function interpret(data: Data, answer: any, own: Own = null): Result {
     ...typeof i.img_url === 'string' && i.img_url.startsWith('https://') && { img: i.img_url },
   })).filter(g => !seen.has(data.canon(g.part)) && seen.add(data.canon(g.part))).slice(0, 5);
   if (!said.length || said[0].score < NOT_LEGO) return { part: '', color: -1, confidence: said[0]?.score ?? 0, guesses: said, status: 'not-lego' };
-  const guesses = weigh(data, said, own), top = guesses[0], { color, unsure } = pickColor(data, top.part, Array.isArray(answer.colors) ? answer.colors : []);
-  return { part: top.part, color, confidence: top.score, guesses, status: top.score < SURE || unsure ? 'review' : 'ok' };
+  const colors = Array.isArray(answer.colors) ? answer.colors : [], guesses = weigh(data, said, own, colors), top = guesses[0], { color, unsure } = pickColor(data, top.part, colors);
+  const mirror = (g?: Guess) => g && data.partName(g.part).replace(/\b(Left|Right)\b/g, side => side === 'Left' ? 'Right' : 'Left');
+  const twin = guesses.length > 1 && mirror(top) !== data.partName(top.part) && mirror(top) === data.partName(guesses[1].part); // left or right is for the owner to say
+  const objects = Object.entries(own ?? {}).some(([n, c]) => c >= 0.9 && data.canon(data.partFromBrickLink(n)) !== data.canon(top.part)); // ours is sure it's something else
+  return { part: top.part, color, confidence: top.score, guesses, status: top.score < SURE || unsure || twin || objects ? 'review' : 'ok' };
 }
 
 /** Two looks at one piece: scores are averaged, counting 0 for a name only one look gave. */

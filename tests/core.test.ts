@@ -30,7 +30,7 @@ test('prints become plain, excluded parts go, loops end', () => {
 test('BrickLink numbers for prints, fitted pieces and other spellings find the plain piece', () => {
   const r = raw(); r.parts.push(['60592', 'Window', []], ['2476a', 'Plate Special', []], ['3245c', 'Brick', []], ['973c03', 'Known as it is', []]);
   const d = new Data(r);
-  for (const [said, ours] of [['3001pb0937', '3001'], ['3001pb12L', '3001'], ['3001old2', '3001'], ['60592c05', '60592'], ['2476', '2476a'], ['3245cpb042', '3245c'], ['973c03', '973c03'], ['bl9', '3002'], ['x1299', 'x1299'], ['99999', '99999']]) assert.equal(d.partFromBrickLink(said), ours);
+  for (const [said, ours] of [['3001pb0937', '3001'], ['3001pb12L', '3001'], ['3001old2', '3001'], ['60592c05', '60592'], ['2476', '2476a'], ['3245cpb042', '3245c'], ['973c03', '973c03'], ['bl9', '3002'], ['x1299', 'x1299'], ['99999', '99999'], ['3245b', '3245b']]) assert.equal(d.partFromBrickLink(said), ours);
   const both = interpret(d, { items: [{ id: '2476', name: '', score: .9 }], colors: [{ id: '5', score: .9 }] }, { 2476: .95 });
   assert.equal(both.part, '2476a'); assert.equal(both.status, 'ok'); // ours spells it that way too
 });
@@ -64,6 +64,10 @@ test('Brickognize answers: translation, impossible colours, old and new gray', (
   assert.equal(interpret(d, twin, { 3001: .02, 3002: .97 }).part, '3002');
   assert.equal(interpret(d, say(['3001', .95]), { 3001: .02, 3002: .97 }).status, 'review'); // they disagree
   assert.equal(interpret(d, say(['999', .95]), { 3001: .02, 3002: .97 }).part, '999'); // a part ours never learned
+  const r2 = raw(); r2.parts.push(['11', 'Mudguard Left', [71]], ['12', 'Mudguard Right', [71]], ['13', 'Pin', [1]]);
+  const e = new Data(r2), seen = (...items: [string, number][]) => ({ items: items.map(([id, score]) => ({ id, score })), colors: [{ id: '86', score: .9 }] });
+  assert.equal(interpret(e, seen(['11', .95], ['12', .3])).status, 'review'); // mirror images
+  assert.equal(interpret(e, seen(['13', .7], ['11', .6])).part, '11'); // the pin was never made in gray
   assert.equal(combine(d, null, { items: 'junk' }).status, 'not-lego');
 });
 
