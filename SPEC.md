@@ -241,5 +241,5 @@ can't be seen by any scanner.
   98% found and 1 extra, paper 99% and 1, carpet or fabric 98% and 4. The target is met on every background.
 - **Each chosen photo becomes its own section.** Photos that overlap would count pieces twice.
 - **One view per piece** is sent to Brickognize, though it accepts several.
-- **Some pieces are sent to Brickognize twice**, the second time turned, when the first name is under 90% or doubtful. See `ACCURACY.md`.
-- The score limits for "certain" and "probably not LEGO" (`src/identify.ts`) are guesses until the owner has marked real results.
+- **Some pieces are sent to Brickognize twice**, the second time turned, when the first name isn't accepted. See `ACCURACY.md`.
+- The limit for "certain" (`src/identify.ts`) is fitted to real answers for university photos. The one for "probably not LEGO" is still a guess.

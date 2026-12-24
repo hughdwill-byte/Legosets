@@ -4,7 +4,7 @@ import { allPieces, blobs, editPiece, findPiece, settings, type Guess, type Piec
 import { vision } from './vision.ts';
 
 const URL_PREDICT = 'https://api.brickognize.com/predict/parts/?predict_color=true&min_similarity_items=0.2&top_k_items=5';
-// ponytail: the last three are still guesses, not measured.
+// ponytail: the last two are still guesses, not measured.
 // Brickognize leaves out anything under 0.5 unless asked, so the address above asks for more.
 const SURE = 0.98, NOT_LEGO = 0.3, SURE_COLOR = 0.3;
 /** How much each clue counts. Fitted to Brickognize's real answers for 972 university photos, see ACCURACY.md. */
