@@ -190,7 +190,7 @@ const api = {
     const chance = (await model.run({ picture: new ort.Tensor('float32', input, [4, 3, S, S]) })).chance.data as Float32Array, n = parts.length;
     if (chance.length !== 4 * n) return null; // the two files don't belong together
     // A part without a name was learned from wrongly labelled photos, so its answer is left out.
-    return Object.fromEntries(parts.map((p: string, i: number) => [p, (chance[i] + chance[n + i] + chance[2 * n + i] + chance[3 * n + i]) / 4]).filter(([p]) => p));
+    return Object.fromEntries(parts.map((p: string, i: number) => [p, (chance[i] + chance[n + i] + chance[2 * n + i] + chance[3 * n + i]) / 4]).filter((e: [string, number]) => e[0]));
   },
 
   async outline({ img, box }: { img: ImageBitmap; box: Box }) { await loadCv(); return outline(img, box); },
