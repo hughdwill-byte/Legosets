@@ -1,5 +1,7 @@
 # Piece Finder
 
+**Open the app: https://hughdwill-byte.github.io/Legosets/**
+
 Scan loose LEGO on the floor, see which sets you can build, and outline the pieces to pick up.
 Your steps are in [SETUP.md](SETUP.md); the full design is in [SPEC.md](SPEC.md).
 
@@ -13,6 +15,6 @@ Your steps are in [SETUP.md](SETUP.md); the full design is in [SPEC.md](SPEC.md)
 | `node scripts/check-matching.ts` | Prints the numbers in SPEC section 6 |
 
 `training/train.ipynb` trains the piece finder on a free Google Colab GPU. The result goes in `public/models/detector.onnx`;
-the one there now had a short first training (scores in SPEC section 11).
+`training/train_names.py` trains the part recogniser. Scores are in [ACCURACY.md](ACCURACY.md).
 
 LEGO is a trademark of the LEGO Group, which does not sponsor, authorise or endorse this app.
