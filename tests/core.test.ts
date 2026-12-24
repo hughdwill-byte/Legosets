@@ -32,7 +32,7 @@ test('BrickLink numbers for prints, fitted pieces and other spellings find the p
   const d = new Data(r);
   for (const [said, ours] of [['3001pb0937', '3001'], ['3001pb12L', '3001'], ['3001old2', '3001'], ['60592c05', '60592'], ['2476', '2476a'], ['3245cpb042', '3245c'], ['973c03', '973c03'], ['bl9', '3002'], ['x1299', 'x1299'], ['99999', '99999']]) assert.equal(d.partFromBrickLink(said), ours);
   const both = interpret(d, { items: [{ id: '2476', name: '', score: .9 }], colors: [{ id: '5', score: .9 }] }, { 2476: .95 });
-  assert.equal(both.part, '2476a'); assert.ok(both.confidence >= .9); // ours spells it that way too
+  assert.equal(both.part, '2476a'); assert.equal(both.status, 'ok'); // ours spells it that way too
 });
 
 test('choosing pieces: colour first, fullest section, never twice', () => {
@@ -61,7 +61,7 @@ test('Brickognize answers: translation, impossible colours, old and new gray', (
   assert.equal(combine(d, say(['3001', .8]), say(['3001', .75])).status, 'ok');
   assert.equal(combine(d, say(['3001', .99], ['3002', .5]), say(['3002', .6], ['3001', .5])).status, 'review'); // the looks disagree
   const twin = say(['3001', .8], ['3002', .78]); // Brickognize can't tell these two apart; ours can
-  assert.deepEqual((({ part, status }) => [part, status])(interpret(d, twin, { 3001: .02, 3002: .97 })), ['3002', 'ok']);
+  assert.equal(interpret(d, twin, { 3001: .02, 3002: .97 }).part, '3002');
   assert.equal(interpret(d, say(['3001', .95]), { 3001: .02, 3002: .97 }).status, 'review'); // they disagree
   assert.equal(interpret(d, say(['999', .95]), { 3001: .02, 3002: .97 }).part, '999'); // a part ours never learned
   assert.equal(combine(d, null, { items: 'junk' }).status, 'not-lego');

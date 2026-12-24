@@ -4,9 +4,11 @@ import { allPieces, blobs, editPiece, findPiece, settings, type Guess, type Piec
 import { vision } from './vision.ts';
 
 const URL_PREDICT = 'https://api.brickognize.com/predict/parts/?predict_color=true&min_similarity_items=0.2&top_k_items=5';
-// ponytail: starting points, not measured. Tune once the owner has marked some pieces right or wrong.
+// ponytail: the last three are still guesses, not measured.
 // Brickognize leaves out anything under 0.5 unless asked, so the address above asks for more.
-const SURE = 0.7, NOT_LEGO = 0.3, SURE_COLOR = 0.3, NO_SECOND_LOOK = 0.9, TOO_CLOSE = 0.1;
+const SURE = 0.98, NOT_LEGO = 0.3, SURE_COLOR = 0.3;
+/** How much each clue counts. Fitted to Brickognize's real answers for 972 university photos, see ACCURACY.md; `training/fit_names.py` makes them. */
+const W = { score: 12.46, listed: -4.91, own: 0.727, unlearned: -3.0, known: 0.606, floor: 0.003, other: Math.exp(-5) };
 /** Old and new versions of the same colour (Rebrickable ids): light gray, dark gray, brown. */
 const MODERN = new Map([[7, 71], [8, 72], [6, 70]]);
 
@@ -16,40 +18,40 @@ type Result = Pick<Piece, 'part' | 'color' | 'confidence' | 'guesses' | 'status'
 export type Own = Record<string, number> | null;
 
 /**
- * Weighs Brickognize's guesses against our own. The surer ours is, the more it counts, up to half. Guesses for parts ours has
- * never learned are left alone. So two that agree stay high, and two that disagree both drop and go to Review.
+ * Weighs Brickognize's guesses together with our own, and turns the scores into the chance that each name is right.
+ * Two that agree end up near certain. If they disagree, no name does, so the piece goes to Review with the likely ones on offer.
  */
 function weigh(data: Data, guesses: Guess[], own: Own): Guess[] {
-  if (!own) return guesses;
   const mine = new Map<string, number>();
-  for (const [n, c] of Object.entries(own)) { const p = data.canon(data.partFromBrickLink(n)); mine.set(p, (mine.get(p) ?? 0) + c); }
-  const w = Math.max(...mine.values()) / 2, listed = new Set(guesses.map(g => data.canon(g.part)));
-  return [...guesses.map(g => { const c = mine.get(data.canon(g.part)); return c === undefined ? g : { ...g, score: (1 - w) * g.score + w * c }; }),
-    ...[...mine].filter(([p, c]) => c > 0.1 && !listed.has(p)).map(([part, c]): Guess => ({ part, name: data.partName(part), score: w * c }))].sort((a, b) => b.score - a.score).slice(0, 5);
+  for (const [n, c] of Object.entries(own ?? {})) { const p = data.canon(data.partFromBrickLink(n)); mine.set(p, (mine.get(p) ?? 0) + c); }
+  const listed = new Set(guesses.map(g => data.canon(g.part)));
+  const all = [...guesses, ...[...mine].sort((a, b) => b[1] - a[1]).slice(0, 5).filter(([p]) => !listed.has(p)).map(([part]): Guess => ({ part, name: data.partName(part), score: 0 }))]
+    .map(g => {
+      const p = data.canon(g.part), c = mine.get(p);
+      return { g, z: W.score * g.score + (g.score ? W.listed : 0) + (c === undefined ? W.unlearned + W.own * Math.log(1 + W.floor) : W.own * Math.log(c + W.floor)) + (data.index.has(p) ? W.known : 0) };
+    });
+  const top = Math.max(...all.map(a => a.z)), sum = all.reduce((t, a) => t + Math.exp(a.z - top), W.other);
+  return all.map(({ g, z }) => ({ ...g, score: Math.exp(z - top) / sum })).sort((a, b) => b.score - a.score).slice(0, 5);
 }
 
 /** Turns Brickognize's answer (BrickLink numbers) into ours (Rebrickable numbers), checked against our own recogniser. */
 export function interpret(data: Data, answer: any, own: Own = null): Result {
   const items: any[] = Array.isArray(answer?.items) ? answer.items.filter((i: any) => typeof i?.id === 'string' && typeof i.score === 'number') : [];
   const seen = new Set<string>(); // several prints of one piece are one guess
-  const guesses = weigh(data, items.sort((a, b) => b.score - a.score).map((i): Guess => ({
+  const said = items.sort((a, b) => b.score - a.score).map((i): Guess => ({
     part: data.partFromBrickLink(i.id), name: String(i.name ?? '').slice(0, 200), score: i.score,
     ...typeof i.img_url === 'string' && i.img_url.startsWith('https://') && { img: i.img_url },
-  })).filter(g => !seen.has(data.canon(g.part)) && seen.add(data.canon(g.part))).slice(0, 5), own);
-  const top = guesses[0];
-  if (!top || top.score < NOT_LEGO) return { part: '', color: -1, confidence: top?.score ?? 0, guesses, status: 'not-lego' };
-  const { color, unsure } = pickColor(data, top.part, Array.isArray(answer.colors) ? answer.colors : []);
-  const rival = guesses[1];
-  if (rival && top.score - rival.score < TOO_CLOSE) return { part: top.part, color, confidence: Math.min(top.score, 0.999), guesses, status: 'review' };
-  return { part: top.part, color, confidence: Math.min(top.score, 0.999), /* 1 means the owner checked it */ guesses, status: top.score < SURE || unsure ? 'review' : 'ok' };
+  })).filter(g => !seen.has(data.canon(g.part)) && seen.add(data.canon(g.part))).slice(0, 5);
+  if (!said.length || said[0].score < NOT_LEGO) return { part: '', color: -1, confidence: said[0]?.score ?? 0, guesses: said, status: 'not-lego' };
+  const guesses = weigh(data, said, own), top = guesses[0], { color, unsure } = pickColor(data, top.part, Array.isArray(answer.colors) ? answer.colors : []);
+  return { part: top.part, color, confidence: top.score, guesses, status: top.score < SURE || unsure ? 'review' : 'ok' };
 }
 
-/** Two looks at one piece: scores are averaged, counting 0 for a name only one look gave. If the looks disagree, the owner decides. */
+/** Two looks at one piece: scores are averaged, counting 0 for a name only one look gave. */
 export function combine(data: Data, a: any, b: any, own: Own = null): Result {
   const each = (key: string, x: any): any[] => Array.isArray(x?.[key]) ? x[key].filter((i: any) => i && typeof i.score === 'number') : [];
   const mean = (key: string) => [...Map.groupBy([...each(key, a), ...each(key, b)], i => String(i.id)).values()].map(l => ({ ...l[0], score: l.reduce((t, i) => t + i.score, 0) / 2 }));
-  const both = interpret(data, { items: mean('items'), colors: mean('colors') }, own), [x, y] = [interpret(data, a, own), interpret(data, b, own)];
-  return both.status === 'ok' && (data.canon(x.part) !== data.canon(y.part) || x.color !== y.color) ? { ...both, status: 'review' } : both;
+  return interpret(data, { items: mean('items'), colors: mean('colors') }, own);
 }
 
 /** Every piece the owner has checked, and whether the first name for it was right. Colours aren't compared. */
@@ -112,7 +114,7 @@ export async function runQueue(data: Data) {
           if (findPiece(id)?.p.status === 'queued') {
             if (!owns.has(id)) owns.set(id, await vision('name', { crop }).catch(() => null));
             const own = owns.get(id), first = firstLook.get(id), result = first ? combine(data, first, answer, own) : interpret(data, answer, own);
-            if (!first && answer && (result.confidence < NO_SECOND_LOOK || result.status !== 'ok')) firstLook.set(id, answer); // still queued, so it comes round again
+            if (!first && answer && result.status !== 'ok') firstLook.set(id, answer); // still queued, so it comes round again
             else {
               // A name the owner has had to correct before is never accepted without them.
               const wrongBefore = checked(data).some(c => !c.right && c.said === data.canon(result.part));

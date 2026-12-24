@@ -119,7 +119,7 @@ export function pieceEditor(s: Section, p: Piece, done: () => void): HTMLElement
   const save = (change: Partial<Piece>) => attempt(async () => { await editPiece(p.id, change); done(); });
   const guess = (g: Guess) => h('button', { class: 'guess', onclick: () => choose(g.part) }, g.img ? h('img', { src: g.img, alt: '', loading: 'lazy' }) : '', h('span', {}, g.name || data.partName(g.part)), h('small', {}, `${g.part}, ${Math.round(g.score * 100)}%`));
   show();
-  return h('div', { class: 'editor' }, h('div', { class: 'compare' }, pieceImage(s, p), h('div', { class: 'guesses' }, p.guesses.slice(0, 4).map(guess))),
+  return h('div', { class: 'editor' }, h('div', { class: 'compare' }, pieceImage(s, p), h('div', { class: 'guesses' }, p.guesses.slice(0, 5).map(guess))),
     p.cut && h('p', { class: 'warn' }, 'This piece was cut off by the edge of the picture, so it wasn\'t sent to be identified.'),
     title, partSearch(choose), colors,
     h('div', { class: 'buttons' },
