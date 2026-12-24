@@ -27,8 +27,8 @@ async function fakes(context: any) {
     const n = asked++;
     if (n === 1) return r.fulfill({ status: 429, headers: { 'retry-after': '1', 'access-control-allow-origin': '*' } });
     assert.match(r.request().headers()['content-type'], /multipart/);
-    // Shape as read by brickscope 0.3.0. Every third answer is unsure.
-    r.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { listing_id: 'x', bounding_box: {}, items: [{ id: '3001', name: 'Brick 2 x 4', type: 'part', score: n % 3 ? 0.9 : 0.4 }, { id: '3002', name: 'Brick 2 x 3', type: 'part', score: 0.2 }], colors: [{ id: '5', name: 'Red', score: 0.8 }] } });
+    // Shape as read by brickscope 0.3.0. Every third answer disagrees.
+    r.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { listing_id: 'x', bounding_box: {}, items: [{ id: '3001', name: 'Brick 2 x 4', type: 'part', score: n % 3 ? 0.9 : 0.4 }, { id: '3002', name: 'Brick 2 x 3', type: 'part', score: n % 3 ? 0.2 : 0.9 }], colors: [{ id: '5', name: 'Red', score: 0.8 }] } });
   });
 }
 const snap = async (p: any, name: string) => { if (SHOTS) await p.screenshot({ path: `${SHOTS}/${name}.png` }); };
